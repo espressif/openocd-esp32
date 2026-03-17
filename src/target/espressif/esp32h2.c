@@ -40,8 +40,6 @@
 /* ASSIST_DEBUG registers */
 #define ESP32H2_ASSIST_DEBUG_CPU0_MON_REG       0x600C2000
 
-#define ESP32H2_IROM_MASK_LOW   0x40000000
-#define ESP32H2_IROM_MASK_HIGH  0x40020000
 #define ESP32H2_DRAM_LOW        0x40800000
 #define ESP32H2_DRAM_HIGH       0x40850000
 
@@ -253,16 +251,6 @@ static int esp32h2_init_target(struct command_context *cmd_ctx,
 	return ERROR_OK;
 }
 
-static int esp32h2_get_gdb_memory_map(struct target *target, struct target_memory_map *memory_map)
-{
-	struct target_memory_region region = { 0 };
-
-	region.type = MEMORY_TYPE_ROM;
-	region.start = ESP32H2_IROM_MASK_LOW;
-	region.length = ESP32H2_IROM_MASK_HIGH - ESP32H2_IROM_MASK_LOW;
-	return target_add_memory_region(memory_map, &region);
-}
-
 static const struct command_registration esp32h2_command_handlers[] = {
 	{
 		.usage = "",
@@ -314,7 +302,6 @@ struct target_type esp32h2_target = {
 	.get_gdb_arch = riscv_get_gdb_arch,
 	.get_gdb_reg_list = esp_riscv_get_gdb_reg_list,
 	.get_gdb_reg_list_noread = riscv_get_gdb_reg_list_noread,
-	.get_gdb_memory_map = esp32h2_get_gdb_memory_map,
 
 	.add_breakpoint = esp_riscv_breakpoint_add,
 	.remove_breakpoint = esp_riscv_breakpoint_remove,

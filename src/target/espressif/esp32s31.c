@@ -41,8 +41,6 @@
 #define ESP32S31_GPIO_BASE                            0x20583000
 #define ESP32S31_GPIO_STRAP_REG                       (ESP32S31_GPIO_BASE + 0x0)
 
-#define ESP32S31_IROM_MASK_LOW                        0x2F800000
-#define ESP32S31_IROM_MASK_HIGH                       0x2F850000
 #define ESP32S31_DRAM_LOW                             0x2F000000
 #define ESP32S31_DRAM_HIGH                            0x2F080000
 #define ESP32S31_IRAM_LOW                             0x2F000000
@@ -284,16 +282,6 @@ static int esp32s31_init_target(struct command_context *cmd_ctx,
 	return ERROR_OK;
 }
 
-static int esp32s31_get_gdb_memory_map(struct target *target, struct target_memory_map *memory_map)
-{
-	struct target_memory_region region = { 0 };
-
-	region.type = MEMORY_TYPE_ROM;
-	region.start = ESP32S31_IROM_MASK_LOW;
-	region.length = ESP32S31_IROM_MASK_HIGH - ESP32S31_IROM_MASK_LOW;
-	return target_add_memory_region(memory_map, &region);
-}
-
 static const struct command_registration esp32s31_command_handlers[] = {
 	{
 		.usage = "",
@@ -350,7 +338,6 @@ struct target_type esp32s31_target = {
 	.get_gdb_arch = riscv_get_gdb_arch,
 	.get_gdb_reg_list = riscv_get_gdb_reg_list,
 	.get_gdb_reg_list_noread = riscv_get_gdb_reg_list_noread,
-	.get_gdb_memory_map = esp32s31_get_gdb_memory_map,
 
 	.add_breakpoint = esp_riscv_breakpoint_add,
 	.remove_breakpoint = esp_riscv_breakpoint_remove,
