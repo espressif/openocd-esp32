@@ -523,7 +523,7 @@ class DebuggerTestsSingle32MB(DebuggerGenericTestAppTestsSingle):
         self.test_app_cfg.pt_off = 0x1008000
         self.test_app_cfg.app_off = 0x1010000
 
-@only_for_chip(['esp32s3', 'esp32p4'])
+@only_for_chip(['esp32s3', 'esp32p4', 'esp32c61'])
 class DebuggerBreakpointTestsSingle32MB(DebuggerTestsSingle32MB, BreakpointTestsImpl):
     """ Breakpoint test cases via GDB in single core mode with 32MB flash config
     """
@@ -555,7 +555,7 @@ class DebuggerBreakpointTestsDual32MB(DebuggerTestsDual32MB, BreakpointTestsImpl
     def test_2cores_concurrently_hit_bps(self):
         two_cores_concurrently_hit_bps(self)
 
-@only_for_chip(['esp32s3', 'esp32p4'])
+@only_for_chip(['esp32s3', 'esp32p4', 'esp32c61'])
 class DebuggerFlashBreakpointTestsSingle32MB(DebuggerTestsSingle32MB, FlashBreakpointTestsImpl):
     """ Breakpoint tests with extra flash breakpoints (single core)
     """
