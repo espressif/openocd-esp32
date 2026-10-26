@@ -68,5 +68,5 @@ build_test_app_esp32p4_rev1_idf6.1.x:
 build_test_app_esp32s31_idf6.1.x:
   variables:
     CHIP_NAME: "esp32s31"
-    TEST_APP_CONFIGS: "default default_4MB svtrace_dual apptrace_gcov_dual psram_dual default_freertos_list_integrity lpcore_dual single_core single_core_4MB svtrace_single apptrace_gcov_single psram_single single_core_freertos_list_integrity lpcore_single multi_app_images_single multi_app_images_dual"
+    TEST_APP_CONFIGS: "default default_4MB default_32MB svtrace_dual apptrace_gcov_dual psram_dual psram_dual_32MB default_freertos_list_integrity lpcore_dual single_core single_core_4MB single_core_32MB svtrace_single apptrace_gcov_single psram_single psram_single_32MB single_core_freertos_list_integrity lpcore_single multi_app_images_single multi_app_images_dual"
   extends: .build_idf61x_test_app_template
