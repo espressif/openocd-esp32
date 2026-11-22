@@ -75,6 +75,8 @@
 
 #define ESP32P4_TCM_ADDR_LOW                    0x30100000U
 #define ESP32P4_TCM_ADDR_HIGH                   0x30102000U
+#define ESP32P4_CLK_FORCE_ON_CTRL0_REG          0x500E60B4U
+#define ESP32P4_TCM_CPU_CLK_FORCE_ON            BIT(1)
 
 static inline bool esp32p4_addr_is_exram_cacheable(target_addr_t addr)
 {
@@ -498,6 +500,22 @@ static int esp32p4_init_target(struct command_context *cmd_ctx,
 	return ERROR_OK;
 }
 
+/* Startup lets the TCM clock gate, and the debugger then reads TCM as zeros while both cores idle.
+ * The register also holds other clock force bits, and has no set or clear alias. The read-modify-write can
+ * undo a firmware change to those bits made between its read and write. It writes only while the TCM bit
+ * is clear, about once per boot, so the window is small. */
+static int esp32p4_tcm_clock_force_on(struct target *target, target_addr_t address, uint32_t len)
+{
+	if (address >= ESP32P4_TCM_ADDR_HIGH || address + len <= ESP32P4_TCM_ADDR_LOW)
+		return ERROR_OK;
+
+	uint32_t val;
+	int res = target_read_u32(target, ESP32P4_CLK_FORCE_ON_CTRL0_REG, &val);
+	if (res != ERROR_OK || (val & ESP32P4_TCM_CPU_CLK_FORCE_ON))
+		return res;
+	return target_write_u32(target, ESP32P4_CLK_FORCE_ON_CTRL0_REG, val | ESP32P4_TCM_CPU_CLK_FORCE_ON);
+}
+
 static int esp32p4_read_memory(struct target *target, target_addr_t address,
 	uint32_t size, uint32_t count, uint8_t *buffer)
 {
@@ -507,7 +525,21 @@ static int esp32p4_read_memory(struct target *target, target_addr_t address,
 		return ERROR_OK;
 	}
 
+	int res = esp32p4_tcm_clock_force_on(target, address, size * count);
+	if (res != ERROR_OK)
+		return res;
+
 	return esp_riscv_read_memory(target, address, size, count, buffer);
+}
+
+static int esp32p4_write_memory(struct target *target, target_addr_t address,
+	uint32_t size, uint32_t count, const uint8_t *buffer)
+{
+	int res = esp32p4_tcm_clock_force_on(target, address, size * count);
+	if (res != ERROR_OK)
+		return res;
+
+	return esp_riscv_write_memory(target, address, size, count, buffer);
 }
 
 static const struct command_registration esp32p4_command_handlers[] = {
@@ -553,7 +585,7 @@ struct target_type esp32p4_target = {
 	.deassert_reset = riscv_deassert_reset,
 
 	.read_memory = esp32p4_read_memory,
-	.write_memory = esp_riscv_write_memory,
+	.write_memory = esp32p4_write_memory,
 	.memory_ready = esp_riscv_memory_ready,
 
 	.checksum_memory = riscv_checksum_memory,
