@@ -36,9 +36,17 @@
 #define RVTS_CORE_DESC_SIZE            36
 #define RVTS_READ_RETRIES              4
 #define RVTS_SHA256_SIZE               32
+#define RVTS_STATE_UNAVAILABLE         0
+#define RVTS_STATE_READY               1
 #define RVTS_STATE_CAPTURING           2
 #define RVTS_STATE_STOPPED             3
 #define RVTS_STATE_FROZEN              4
+#define RVTS_MEMORY_MODE_UNKNOWN       0
+#define RVTS_MEMORY_MODE_LINEAR        1
+#define RVTS_MEMORY_MODE_LOOP          2
+#define RVTS_REASON_UNKNOWN            0
+#define RVTS_REASON_EXPLICIT_STOP      1
+#define RVTS_REASON_PANIC              2
 #define RVTS_RESYNC_DISABLED           1
 #define RVTS_RESYNC_PACKET             2
 #define RVTS_RESYNC_CYCLE              3
@@ -117,8 +125,24 @@
 #define RVOC_CORE_OFF_ACTIVE_BANK      39
 
 /* esp_riscv_trace_ocd_mode_t */
+#define RVOC_MODE_NONE                 0
 #define RVOC_MODE_STREAM               1
 #define RVOC_MODE_LOOP                 2
+
+/* esp_riscv_trace_ocd_state_t */
+#define RVOC_STATE_IDLE                0
+#define RVOC_STATE_STREAMING           1
+#define RVOC_STATE_LOOPING             2
+#define RVOC_STATE_STOPPED             3
+#define RVOC_STATE_OVERRUN             4
+#define RVOC_STATE_ERROR               5
+
+/* esp_riscv_trace_ocd_error_t */
+#define RVOC_CORE_ERR_NONE             0
+#define RVOC_CORE_ERR_OVERRUN          1
+#define RVOC_CORE_ERR_FIFO_OVF         2
+#define RVOC_CORE_ERR_HEAD_INVALID     3
+#define RVOC_CORE_ERR_FIFO_TIMEOUT     4
 
 /* esp_err_t values returned by the firmware start/stop functions */
 #define RVOC_ERR_OK                    0

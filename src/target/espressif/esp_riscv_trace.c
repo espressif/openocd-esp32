@@ -46,22 +46,50 @@ struct esp_riscv_trace_session {
 
 static struct esp_riscv_trace_session s_session;
 
-static const char *const s_ocd_mode_str[] = { "none", "stream", "loop", NULL };
-static const char *const s_ocd_state_str[] = { "idle", "streaming", "looping", "stopped", "overrun", "error", NULL };
-static const char *const s_ocd_error_str[] = {
-	"none", "overrun", "fifo-overflow", "head-invalid", "fifo-timeout", NULL
+static const char *const s_ocd_mode_str[] = {
+	[RVOC_MODE_NONE] = "none",
+	[RVOC_MODE_STREAM] = "stream",
+	[RVOC_MODE_LOOP] = "loop",
 };
-static const char *const s_snap_state_str[] = { "unavailable", "ready", "capturing", "stopped", "frozen", NULL };
-static const char *const s_snap_mem_mode_str[] = { "unknown", "linear", "loop", NULL };
-static const char *const s_snap_reason_str[] = { "unknown", "explicit-stop", "panic", NULL };
+static const char *const s_ocd_state_str[] = {
+	[RVOC_STATE_IDLE] = "idle",
+	[RVOC_STATE_STREAMING] = "streaming",
+	[RVOC_STATE_LOOPING] = "looping",
+	[RVOC_STATE_STOPPED] = "stopped",
+	[RVOC_STATE_OVERRUN] = "overrun",
+	[RVOC_STATE_ERROR] = "error",
+};
+static const char *const s_ocd_error_str[] = {
+	[RVOC_CORE_ERR_NONE] = "none",
+	[RVOC_CORE_ERR_OVERRUN] = "overrun",
+	[RVOC_CORE_ERR_FIFO_OVF] = "fifo-overflow",
+	[RVOC_CORE_ERR_HEAD_INVALID] = "head-invalid",
+	[RVOC_CORE_ERR_FIFO_TIMEOUT] = "fifo-timeout",
+};
+static const char *const s_snap_state_str[] = {
+	[RVTS_STATE_UNAVAILABLE] = "unavailable",
+	[RVTS_STATE_READY] = "ready",
+	[RVTS_STATE_CAPTURING] = "capturing",
+	[RVTS_STATE_STOPPED] = "stopped",
+	[RVTS_STATE_FROZEN] = "frozen",
+};
+static const char *const s_snap_mem_mode_str[] = {
+	[RVTS_MEMORY_MODE_UNKNOWN] = "unknown",
+	[RVTS_MEMORY_MODE_LINEAR] = "linear",
+	[RVTS_MEMORY_MODE_LOOP] = "loop",
+};
+static const char *const s_snap_reason_str[] = {
+	[RVTS_REASON_UNKNOWN] = "unknown",
+	[RVTS_REASON_EXPLICIT_STOP] = "explicit-stop",
+	[RVTS_REASON_PANIC] = "panic",
+};
 
-/* Returns the name of an enum value from a NULL-terminated table, or "?" when it is out of range. */
-static const char *enum_str(const char *const *names, unsigned int value)
+/* Returns the name of an enum value, or "?" when the table has no name for it. */
+static const char *enum_str(const char *const *names, size_t count, unsigned int value)
 {
-	for (unsigned int i = 0; names[i]; i++)
-		if (i == value)
-			return names[i];
-	return "?";
+	if (value >= count || !names[value])
+		return "?";
+	return names[value];
 }
 
 /* Describes the resync setting, e.g. "resync every 64 packets". */
@@ -586,7 +614,7 @@ COMMAND_HANDLER(esp_riscv_trace_cmd_info)
 			recorded = true;
 	if (recorded)
 		command_print(CMD, "chip id %u rev %u, capture reason %s", state.snap.target_id, state.snap.chip_revision,
-			enum_str(s_snap_reason_str, state.snap.capture_reason));
+			enum_str(s_snap_reason_str, ARRAY_SIZE(s_snap_reason_str), state.snap.capture_reason));
 	else
 		command_print(CMD, "chip id %u rev %u", state.snap.target_id, state.snap.chip_revision);
 
@@ -622,8 +650,8 @@ COMMAND_HANDLER(esp_riscv_trace_cmd_info)
 		format_resync(resync, sizeof(resync), sc);
 		command_print(CMD, "core %u: buffer 0x%08" PRIx32 " size %" PRIu32 ", %s, %s, %s, %s",
 			sc->core_id, sc->buffer_addr, sc->capacity,
-			enum_str(s_snap_state_str, sc->state),
-			enum_str(s_snap_mem_mode_str, sc->memory_mode),
+			enum_str(s_snap_state_str, ARRAY_SIZE(s_snap_state_str), sc->state),
+			enum_str(s_snap_mem_mode_str, ARRAY_SIZE(s_snap_mem_mode_str), sc->memory_mode),
 			packet_format_str(sc->packet_format), resync);
 		if (esp_riscv_trace_core_is_stopped(sc))
 			command_print(CMD, "        head %" PRIu32 "%s, fifo %s%s%s",
@@ -637,9 +665,9 @@ COMMAND_HANDLER(esp_riscv_trace_cmd_info)
 		const struct esp_riscv_trace_ocd_core *oc = &state.ocd.cores[sc->core_id];
 		/* A panic freezes the snapshot but leaves the RVOC state as it was. */
 		command_print(CMD, "        mode %s, state %s, error %s%s",
-			enum_str(s_ocd_mode_str, oc->mode),
-			enum_str(s_ocd_state_str, oc->state),
-			enum_str(s_ocd_error_str, oc->error),
+			enum_str(s_ocd_mode_str, ARRAY_SIZE(s_ocd_mode_str), oc->mode),
+			enum_str(s_ocd_state_str, ARRAY_SIZE(s_ocd_state_str), oc->state),
+			enum_str(s_ocd_error_str, ARRAY_SIZE(s_ocd_error_str), oc->error),
 			sc->state == RVTS_STATE_FROZEN ? ", frozen by panic" : "");
 		if (oc->bank_size)
 			command_print(CMD, "        banks 0x%08" PRIx32 "/0x%08" PRIx32 " size %" PRIu32
