@@ -2962,8 +2962,14 @@ static int tick(struct target *target)
 	RISCV013_INFO(info);
 	if (!info->dcsr_register_is_set &&
 			target->state == TARGET_RUNNING &&
-			target_was_examined(target))
+			target_was_examined(target)) {
+		/* ESPRESSIF - let the target skip halting a running hart to set dcsr
+		 * (e.g. while the chip is in download boot mode). */
+		RISCV_INFO(r);
+		if (r->skip_halt_set_dcsr_config && r->skip_halt_set_dcsr_config(target))
+			return ERROR_OK;
 		return halt_set_dcsr_config(target);
+	}
 	return ERROR_OK;
 }
 

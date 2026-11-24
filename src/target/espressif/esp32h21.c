@@ -27,6 +27,9 @@
 #define ESP32H21_LP_CLKRST_RESET_CAUSE_REG       (ESP32H21_LP_CLKRST_BASE + 0x10)
 #define ESP32H21_RTCCNTL_RESET_STATE_REG         (ESP32H21_LP_CLKRST_RESET_CAUSE_REG)
 
+#define ESP32H21_GPIO_BASE                       0x60091000
+#define ESP32H21_GPIO_STRAP_REG                  (ESP32H21_GPIO_BASE + 0x0)
+
 #define ESP32H21_RTCCNTL_RESET_CAUSE_MASK        (BIT(5) - 1)
 #define ESP32H21_RESET_CAUSE(reg_val)            ((reg_val) & ESP32H21_RTCCNTL_RESET_CAUSE_MASK)
 
@@ -175,6 +178,12 @@ static bool esp32h21_is_idram_address(target_addr_t addr)
 	return addr >= ESP32H21_DRAM_LOW && addr < ESP32H21_DRAM_HIGH;
 }
 
+/* GPIO_STRAPPING bit 3 is the GPIO9 boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32h21_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(3)) == 0;
+}
+
 static const struct esp_semihost_ops esp32h21_semihost_ops = {
 	.prepare = NULL,
 	.post_reset = esp_semihosting_post_reset
@@ -213,6 +222,8 @@ static int esp32h21_target_create(struct target *target)
 
 	esp_riscv->rtccntl_reset_state_reg = ESP32H21_RTCCNTL_RESET_STATE_REG;
 	esp_riscv->print_reset_reason = &esp32h21_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32H21_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32h21_is_download_boot;
 	esp_riscv->chip_specific_registers = esp32h21_registers;
 	esp_riscv->chip_specific_registers_size = ARRAY_SIZE(esp32h21_registers);
 	esp_riscv->is_dram_address = esp32h21_is_idram_address;

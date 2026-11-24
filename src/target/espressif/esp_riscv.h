@@ -64,6 +64,24 @@ extern struct reg_arch_type esp_riscv_user_counter_type;
 
 enum pie_version {PIE_V2P1, PIE_V2P2};
 
+enum esp_riscv_boot_mode {
+	ESP_RISCV_BOOT_MODE_UNKNOWN = 0,	/* GPIO_STRAP_REG not read since the last reset */
+	ESP_RISCV_BOOT_MODE_SPI,
+	ESP_RISCV_BOOT_MODE_DOWNLOAD,
+	ESP_RISCV_BOOT_MODE_UNREADABLE,		/* GPIO_STRAP_REG read failed, handled like DOWNLOAD */
+};
+
+struct esp_riscv_boot_mode_info {
+	target_addr_t gpio_strap_reg;
+	/* Return true if the GPIO_STRAP_REG value selects joint download boot mode,
+	 * i.e. the ROM UART/USB download mode used by esptool. */
+	bool (*is_download_boot)(uint32_t strap_reg_val);
+	/* Cached until the next reset, so an unresponsive debug module is not
+	 * accessed on every poll. */
+	enum esp_riscv_boot_mode cached;
+	int64_t strap_read_fail_ms;	/* time of first failed strap read, 0 if none */
+};
+
 struct esp_riscv_common {
 	/* should be first, will be accessed by riscv generic code */
 	struct riscv_info riscv;
@@ -80,6 +98,7 @@ struct esp_riscv_common {
 	target_addr_t rtccntl_reset_state_reg;	/* to read reset cause */
 	void (*print_reset_reason)(struct target *target, uint32_t reset_reason_reg_val);
 	bool was_reset;
+	struct esp_riscv_boot_mode_info boot_mode;
 	const struct esp_riscv_reg_class *chip_specific_registers;
 	size_t chip_specific_registers_size;
 	bool (*is_iram_address)(target_addr_t addr);
@@ -96,15 +115,24 @@ static inline struct esp_riscv_common *target_to_esp_riscv(const struct target *
 	return target->arch_info;
 }
 
+static inline void esp_riscv_boot_mode_invalidate(struct esp_riscv_common *esp_riscv)
+{
+	esp_riscv->boot_mode.cached = ESP_RISCV_BOOT_MODE_UNKNOWN;
+	esp_riscv->boot_mode.strap_read_fail_ms = 0;
+}
+
 static inline int esp_riscv_on_reset(struct target *target)
 {
 	LOG_TARGET_DEBUG(target, "on reset!");
 	struct esp_riscv_common *esp_riscv = target_to_esp_riscv(target);
 	esp_riscv->was_reset = true;
+	esp_riscv_boot_mode_invalidate(esp_riscv);
 	/* clear previous apptrace ctrl_addr to avoid invalid tracing control block usage during/after reset */
 	esp_riscv->apptrace.ctrl_addr = 0;
 	return ERROR_OK;
 }
+
+bool esp_riscv_skip_halt_set_dcsr_config(struct target *target);
 
 static inline int esp_riscv_init_arch_info(struct target *target,
 	struct esp_riscv_common *esp_riscv,
@@ -112,6 +140,8 @@ static inline int esp_riscv_init_arch_info(struct target *target,
 	const struct esp_semihost_ops *semi_ops)
 {
 	esp_riscv->riscv.on_reset = esp_riscv_on_reset;
+	if (esp_riscv->boot_mode.gpio_strap_reg && esp_riscv->boot_mode.is_download_boot)
+		esp_riscv->riscv.skip_halt_set_dcsr_config = esp_riscv_skip_halt_set_dcsr_config;
 
 	INIT_LIST_HEAD(&esp_riscv->semihost.dir_map_list);
 

@@ -46,6 +46,8 @@ enum {
 	ESP_RISCV_SET_WATCHPOINT_ARG_MAX
 };
 
+#define ESP_RISCV_STRAP_READ_TIMEOUT_MS	1000
+
 #define ESP_RISCV_LOAD_FP     0x07
 #define ESP_RISCV_STORE_FP    0x27
 #define ESP_RISCV_OP_FP       0x53
@@ -675,6 +677,45 @@ int esp_riscv_examine(struct target *target)
 	}
 
 	return ERROR_OK;
+}
+
+bool esp_riscv_skip_halt_set_dcsr_config(struct target *target)
+{
+	struct esp_riscv_common *esp_riscv = target_to_esp_riscv(target);
+	uint32_t strap_reg_val = 0;
+
+	if (esp_riscv->boot_mode.cached != ESP_RISCV_BOOT_MODE_UNKNOWN)
+		return esp_riscv->boot_mode.cached != ESP_RISCV_BOOT_MODE_SPI;
+
+	int res = target_read_u32(target, esp_riscv->boot_mode.gpio_strap_reg, &strap_reg_val);
+	if (res != ERROR_OK) {
+		int64_t now = timeval_ms();
+		if (!esp_riscv->boot_mode.strap_read_fail_ms)
+			esp_riscv->boot_mode.strap_read_fail_ms = now;
+		if (now - esp_riscv->boot_mode.strap_read_fail_ms < ESP_RISCV_STRAP_READ_TIMEOUT_MS) {
+			LOG_TARGET_DEBUG(target, "Failed to read GPIO_STRAP_REG (%d), retry on the next poll", res);
+			return true;
+		}
+		/* Stop retrying: an unresponsive debug module (e.g. after a USB-JTAG drop)
+		 * would otherwise make every poll wait for a full access timeout. */
+		LOG_TARGET_WARNING(target,
+			"Failed to read GPIO_STRAP_REG (%d), not halting to set dcsr until the next reset. "
+			"Until the target is halted and resumed, hitting a software breakpoint will not halt it", res);
+		esp_riscv->boot_mode.cached = ESP_RISCV_BOOT_MODE_UNREADABLE;
+		return true;
+	}
+
+	if (esp_riscv->boot_mode.is_download_boot(strap_reg_val)) {
+		LOG_TARGET_DEBUG(target,
+			"Download boot mode (GPIO_STRAP_REG=0x%08" PRIx32 "), not halting to set dcsr",
+			strap_reg_val);
+		esp_riscv->boot_mode.cached = ESP_RISCV_BOOT_MODE_DOWNLOAD;
+		return true;
+	}
+
+	LOG_TARGET_DEBUG(target, "SPI boot mode (GPIO_STRAP_REG=0x%08" PRIx32 ")", strap_reg_val);
+	esp_riscv->boot_mode.cached = ESP_RISCV_BOOT_MODE_SPI;
+	return false;
 }
 
 int esp_riscv_poll(struct target *target)
@@ -1503,6 +1544,9 @@ int esp_riscv_assert_reset(struct target *target)
 	struct esp_riscv_common *esp_riscv = target_to_esp_riscv(target);
 	/* clear previous apptrace ctrl_addr to avoid invalid tracing control block usage during/after reset */
 	esp_riscv->apptrace.ctrl_addr = 0;
+	/* deassert_reset() sets dmcontrol.ackhavereset, so riscv_info.on_reset() is not
+	 * called for a reset requested by OpenOCD. */
+	esp_riscv_boot_mode_invalidate(esp_riscv);
 	return riscv_assert_reset(target);
 }
 

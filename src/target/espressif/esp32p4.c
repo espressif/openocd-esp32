@@ -136,6 +136,9 @@ static inline bool esp32p4_addr_is_tcmem(target_addr_t addr)
 #define ESP32P4_ASSIST_DEBUG_CPU0_MON_REG       0x3FF06000
 #define ESP32P4_ASSIST_DEBUG_CPU_OFFSET         0x80
 
+#define ESP32P4_GPIO_BASE                       0x500E0000
+#define ESP32P4_GPIO_STRAP_REG                  (ESP32P4_GPIO_BASE + 0x38)
+
 #define ESP32P4_EFUSE_HW_REV_ADDR               0x5012D04c
 
 /* components/soc/esp32p4/include/soc/reset_reasons.h */
@@ -243,6 +246,12 @@ static bool esp32p4_is_noncacheable_address(target_addr_t addr)
 static bool esp32p4_is_reserved_address(target_addr_t addr)
 {
 	return addr < ESP32P4_RESERVED_ADDR_HIGH;
+}
+
+/* GPIO_STRAPPING bit 3 is the GPIO35 boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32p4_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(3)) == 0;
 }
 
 static const struct esp_semihost_ops esp32p4_semihost_ops = {
@@ -445,6 +454,8 @@ static int esp32p4_target_create(struct target *target)
 
 	esp_riscv->rtccntl_reset_state_reg = ESP32P4_LP_CLKRST_RESET_CAUSE_REG;
 	esp_riscv->print_reset_reason = &esp32p4_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32P4_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32p4_is_download_boot;
 	esp_riscv->chip_specific_registers = esp32p4_registers;
 	esp_riscv->chip_specific_registers_size = ARRAY_SIZE(esp32p4_registers);
 	esp_riscv->is_dram_address = esp32p4_is_idram_address;

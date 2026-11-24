@@ -26,6 +26,9 @@
 #define ESP32C3_RTCCNTL_RESET_STATE_OFF         0x0038
 #define ESP32C3_RTCCNTL_RESET_STATE_REG         (ESP32C3_RTCCNTL_BASE + ESP32C3_RTCCNTL_RESET_STATE_OFF)
 
+#define ESP32C3_GPIO_BASE                       0x60004000
+#define ESP32C3_GPIO_STRAP_REG                  (ESP32C3_GPIO_BASE + 0x38)
+
 #define ESP32C3_RTCCNTL_RESET_CAUSE_MASK        (BIT(6) - 1)
 #define ESP32C3_RESET_CAUSE(reg_val)            ((reg_val) & ESP32C3_RTCCNTL_RESET_CAUSE_MASK)
 
@@ -169,6 +172,12 @@ static bool esp32c3_is_dram_address(target_addr_t addr)
 	return addr >= ESP32C3_DRAM_LOW && addr < ESP32C3_DRAM_HIGH;
 }
 
+/* GPIO_STRAPPING bit 3 is the GPIO9 boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32c3_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(3)) == 0;
+}
+
 static const struct esp_semihost_ops esp32c3_semihost_ops = {
 	.prepare = NULL,
 	.post_reset = esp_semihosting_post_reset
@@ -196,6 +205,8 @@ static int esp32c3_target_create(struct target *target)
 
 	esp_riscv->rtccntl_reset_state_reg = ESP32C3_RTCCNTL_RESET_STATE_REG;
 	esp_riscv->print_reset_reason = &esp32c3_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32C3_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32c3_is_download_boot;
 	esp_riscv->chip_specific_registers = NULL;
 	esp_riscv->chip_specific_registers_size = 0;
 	esp_riscv->is_dram_address = esp32c3_is_dram_address;

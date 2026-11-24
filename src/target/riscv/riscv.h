@@ -387,6 +387,10 @@ struct riscv_info {
 	void (*cache_writeback)(struct target *target, target_addr_t address, uint32_t size);
 	/* Invalidate is needed after sysbus access */
 	void (*cache_invalidate)(struct target *target, target_addr_t address, uint32_t size);
+	/* Optional. Return true to skip halt_set_dcsr_config() on a running hart
+	 * (e.g. while the chip is in download boot mode). dcsr is then set on the
+	 * next resume. */
+	bool (*skip_halt_set_dcsr_config)(struct target *target);
 };
 
 static inline riscv_reg_t riscv_priv_mode_to_prv(enum riscv_priv_mode mode)

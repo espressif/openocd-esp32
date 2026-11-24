@@ -38,6 +38,9 @@
 #define ESP32S31_ASSIST_DEBUG_CPU0_MON_REG            0x2D002000
 #define ESP32S31_ASSIST_DEBUG_CPU_OFFSET              0x88
 
+#define ESP32S31_GPIO_BASE                            0x20583000
+#define ESP32S31_GPIO_STRAP_REG                       (ESP32S31_GPIO_BASE + 0x0)
+
 #define ESP32S31_IROM_MASK_LOW                        0x2F800000
 #define ESP32S31_IROM_MASK_HIGH                       0x2F850000
 #define ESP32S31_DRAM_LOW                             0x2F000000
@@ -183,6 +186,12 @@ static bool esp32s31_is_iram_address(target_addr_t addr)
 	return addr >= ESP32S31_IRAM_LOW && addr < ESP32S31_IRAM_HIGH;
 }
 
+/* GPIO_STRAPPING bit 4 is the GPIO61 boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32s31_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(4)) == 0;
+}
+
 static const struct esp_semihost_ops esp32s31_semihost_ops = {
 	.prepare = NULL,
 	.post_reset = esp_semihosting_post_reset
@@ -230,6 +239,8 @@ static int esp32s31_target_create(struct target *target)
 
 	esp_riscv->rtccntl_reset_state_reg = ESP32S31_LP_AONCLKRST_RESET_STATE_REG;
 	esp_riscv->print_reset_reason = &esp32s31_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32S31_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32s31_is_download_boot;
 	esp_riscv->chip_specific_registers = esp32s31_registers;
 	esp_riscv->chip_specific_registers_size = ARRAY_SIZE(esp32s31_registers);
 	esp_riscv->is_dram_address = esp32s31_is_dram_address;

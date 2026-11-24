@@ -64,6 +64,9 @@ static const struct esp_riscv_pma_entry esp32h4_stub_pma_entry = {
 #define ESP32H4_ASSIST_DEBUG_CPU0_MON_REG       0x60002000
 #define ESP32H4_ASSIST_DEBUG_CPU_OFFSET         0x88
 
+#define ESP32H4_GPIO_BASE                       0x60093000
+#define ESP32H4_GPIO_STRAP_REG                  (ESP32H4_GPIO_BASE + 0x0)
+
 #define ESP32H4_EFUSE_HW_REV_ADDR               0x600B1850
 
 /* components/soc/esp32H4/include/soc/reset_reasons.h */
@@ -186,6 +189,12 @@ static bool esp32h4_is_idram_address(target_addr_t addr)
 	return ESP32H4_ADDR_IS_DRAM(addr);
 }
 
+/* GPIO_STRAPPING bit 3 is the boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32h4_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(3)) == 0;
+}
+
 static const struct esp_semihost_ops esp32h4_semihost_ops = {
 	.prepare = NULL,
 	.post_reset = esp_semihosting_post_reset
@@ -259,6 +268,8 @@ static int esp32h4_target_create(struct target *target)
 	// ESP32H4 records reset reasons in 2 different registers. We will handle core1 in esp32h4_print_reset_reason
 	esp_riscv->rtccntl_reset_state_reg = ESP32H4_LP_CLKRST_RESET_CORE0_CAUSE_REG;
 	esp_riscv->print_reset_reason = &esp32h4_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32H4_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32h4_is_download_boot;
 	esp_riscv->chip_specific_registers = esp32h4_registers;
 	esp_riscv->chip_specific_registers_size = ARRAY_SIZE(esp32h4_registers);
 	esp_riscv->is_dram_address = esp32h4_is_idram_address;

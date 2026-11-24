@@ -14,11 +14,6 @@
 
 #define ESP_FLASH_BREAKPOINTS_MAX_NUM  32
 
-#define IS_1XXX(v)		(((v) & 0x08) == 0x08)
-#define IS_0100(v)      (((v) & 0x0f) == 0x04)
-
-#define ESP_FLASH_BOOT_MODE	0x08
-
 /* must be in sync with ESP-IDF version */
 /** Size of the pre-compiled target buffer for stub trampoline.
  * @note Must be in sync with ESP-IDF version */
@@ -165,10 +160,5 @@ struct target *esp_common_get_halted_target(struct target *target, int32_t corei
 int esp_common_halt_target(struct target *target, enum target_state *old_state);
 int esp_common_restore_target_state(struct target *target, enum target_state old_state);
 void esp_common_pause_gdb_event_callbacks(struct target *target, bool pause);
-
-static inline bool esp_is_flash_boot(uint32_t strap_reg)
-{
-	return (IS_1XXX(strap_reg) || IS_0100(strap_reg));
-}
 
 #endif	/* OPENOCD_TARGET_ESP_H */

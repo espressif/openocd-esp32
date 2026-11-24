@@ -27,6 +27,9 @@
 #define ESP32C5_LP_CLKRST_RESET_CAUSE_REG       (ESP32C5_LP_CLKRST_BASE + 0x10)
 #define ESP32C5_RTCCNTL_RESET_STATE_REG         (ESP32C5_LP_CLKRST_RESET_CAUSE_REG)
 
+#define ESP32C5_GPIO_BASE                       0x60091000
+#define ESP32C5_GPIO_STRAP_REG                  (ESP32C5_GPIO_BASE + 0x0)
+
 #define ESP32C5_RTCCNTL_RESET_CAUSE_MASK        (BIT(5) - 1)
 #define ESP32C5_RESET_CAUSE(reg_val)            ((reg_val) & ESP32C5_RTCCNTL_RESET_CAUSE_MASK)
 
@@ -175,6 +178,12 @@ static bool esp32c5_is_idram_address(target_addr_t addr)
 	return addr >= ESP32C5_DRAM_LOW && addr < ESP32C5_DRAM_HIGH;
 }
 
+/* GPIO_STRAPPING bit 4 is the GPIO28 boot mode strap: 1 = SPI boot, 0 = joint download boot. */
+static bool esp32c5_is_download_boot(uint32_t strap_reg_val)
+{
+	return (strap_reg_val & BIT(4)) == 0;
+}
+
 static const struct esp_semihost_ops esp32c5_semihost_ops = {
 	.prepare = NULL,
 	.post_reset = esp_semihosting_post_reset
@@ -229,6 +238,8 @@ static int esp32c5_target_create(struct target *target)
 
 	esp_riscv->rtccntl_reset_state_reg = ESP32C5_RTCCNTL_RESET_STATE_REG;
 	esp_riscv->print_reset_reason = &esp32c5_print_reset_reason;
+	esp_riscv->boot_mode.gpio_strap_reg = ESP32C5_GPIO_STRAP_REG;
+	esp_riscv->boot_mode.is_download_boot = esp32c5_is_download_boot;
 	esp_riscv->chip_specific_registers = esp32c5_registers;
 	esp_riscv->chip_specific_registers_size = ARRAY_SIZE(esp32c5_registers);
 	esp_riscv->is_dram_address = esp32c5_is_idram_address;
