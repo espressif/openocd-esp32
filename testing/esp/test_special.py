@@ -642,6 +642,51 @@ class DebuggerSpecialTestsImpl:
             time.sleep(2.0)
             self._check_target_running()
 
+    def test_no_halt_in_download_mode(self):
+        """
+            This test checks that OpenOCD does not halt the target, after esptool resets
+            the chip into download mode.
+            1) Resume execution and check that the first target is running.
+            2) Run esptool chip_id with --after no_reset, so the chip stays in download mode.
+            3) Xtensa: check that no reset cause was logged.
+            4) RISC-V: check that the dcsr ebreak bits are still clear.
+            5) Reset the chip with esptool to boot from flash again for the following tests.
+        """
+        # dcsr.ebreakm | dcsr.ebreaks | dcsr.ebreaku, set by OpenOCD in set_dcsr_config()
+        dcsr_ebreak_mask = 0x8000 | 0x2000 | 0x1000
+        first_target = self.oocd.targets()[0]
+
+        self.select_sub_test("blink")
+        self.resume_exec()
+        time.sleep(1.0)
+        self.assertEqual(self.oocd.target_state(first_target), 'running')
+
+        # drop telnet log collected so far, only the esptool reset is of interest
+        self.oocd.consume_output()
+        if self.uart_reader:
+            self.uart_reader.pause()
+        try:
+            proc = run_esptool(self.port_names[0], '--after', 'no_reset', 'chip_id')
+            proc.check_returncode()
+        finally:
+            if self.uart_reader:
+                self.uart_reader.resume()
+        time.sleep(1.0)
+
+        try:
+            self.assertEqual(self.oocd.target_state(first_target), 'running')
+            if testee_info.arch == 'xtensa':
+                oocd_output = self.oocd._tn.read_very_eager().decode('UTF-8')
+                self.assertNotIn('Reset cause', oocd_output)
+            self.oocd.cmd_exec('halt')
+            self.assertEqual(self.oocd.target_state(first_target), 'halted')
+            if testee_info.arch == 'riscv32':
+                dcsr = self.oocd.get_reg('dcsr')
+                self.assertEqual(dcsr & dcsr_ebreak_mask, 0)
+        finally:
+            self.esptool_reset()
+            time.sleep(2.0)
+
     def test_cores_states_after_reset(self):
         """
             This test checks execution after reset run.
