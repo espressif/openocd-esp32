@@ -181,32 +181,9 @@ int esp_xtensa_smp_poll(struct target *target)
 		} else if (target->state == TARGET_RUNNING || target->state == TARGET_HALTED) {
 			if (esp_xtensa->reset_reason == ESP_XTENSA_RESET_RSN_UNKNOWN) {
 				/* chip was reset and now seems to be in operational state (reset finished) */
-				uint32_t smp_break;
-				/* Other SMP cores could be unpolled yet, so their states can be inconsistent.
-				   We need to avoid errors when halting and resuming with inconsistent cores states,
-				   So disable BreakInOut signals to avoid other cores state change
-				   when this core will be halted before reset cause read and resume after that.
-				   In other words isolate core and halt, read cause and resume it separately. */
-				ret = esp_xtensa_smp_smpbreak_disable(target, &smp_break);
-				if (ret != ERROR_OK) {
-					LOG_TARGET_ERROR(
-						target,
-						"Failed to disable BreakInOut signals before reset cause read (%d)!",
-						ret);
-					return ret;
-				}
 				ret = esp_xtensa_reset_reason_read(target);
 				if (ret != ERROR_OK)
 					return ret;
-				/* restore configured BreakInOut signals config */
-				ret = esp_xtensa_smp_smpbreak_restore(target, smp_break);
-				if (ret != ERROR_OK) {
-					LOG_TARGET_ERROR(
-						target,
-						"Failed to restore BreakInOut signals after reset cause read (%d)!",
-						ret);
-					return ret;
-				}
 			}
 			if (esp_xtensa_smp->examine_other_cores > 0) {
 				LOG_TARGET_DEBUG(target, "Check for unexamined cores after reset");

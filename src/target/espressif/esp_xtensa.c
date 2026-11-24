@@ -156,6 +156,19 @@ static void esp_xtensa_print_exception_reason(struct target *target)
 
 int esp_xtensa_on_halt(struct target *target)
 {
+	struct esp_xtensa_common *esp_xtensa = target_to_esp_xtensa(target);
+
+	/* esp_xtensa_smp_on_halt() calls this for every core in the SMP group; read the
+	 * deferred reset cause only from cores that are halted. */
+	if (target->state == TARGET_HALTED &&
+			esp_xtensa->reset_reason == ESP_XTENSA_RESET_RSN_DEFERRED &&
+			esp_xtensa->reset_reason_fetch) {
+		const char *rsn_str;
+		int ret = esp_xtensa->reset_reason_fetch(target, &esp_xtensa->reset_reason, &rsn_str);
+		if (ret == ERROR_OK)
+			LOG_TARGET_INFO(target, "Reset cause (%d) - (%s)", esp_xtensa->reset_reason, rsn_str);
+	}
+
 	esp_xtensa_print_exception_reason(target);
 	/* debug stubs can be used in HALTED state only, so it is OK to get info about them here */
 	esp_xtensa_dbgstubs_info_update(target);
@@ -216,66 +229,23 @@ int esp_xtensa_arch_state(struct target *target)
 int esp_xtensa_reset_reason_read(struct target *target)
 {
 	struct esp_xtensa_common *esp_xtensa = target_to_esp_xtensa(target);
-	enum target_state orig_state = target->state;
 	const char *rsn_str;
-	int ret;
 
 	if (!esp_xtensa->reset_reason_fetch)
 		return ERROR_OK;
 
-	if (orig_state != TARGET_HALTED) {
-		if (!strcmp(target->type->name, "esp32s3")) {
-			/* TODO - workaround needed for esp32s3.
-			   Seems halting can interrupt esptool handshake and esptool fails with
-			   "A fatal error occurred: The chip stopped responding." */
-			esp_xtensa->reset_reason = ESP_XTENSA_RESET_RSN_DEFERRED;
-			LOG_TARGET_DEBUG(target, "Reset reason read deferred, will be read on next halt");
-			return ERROR_OK;
-		}
-		/* call `xtensa_halt` instead of `target_halt` to avoid timedout HALT warnings */
-		ret = xtensa_halt(target);
-		if (ret != ERROR_OK) {
-			LOG_TARGET_ERROR(target, "Failed to halt target to read reset cause (%d)!", ret);
-			return ret;
-		}
-		/* Can not call `target_wait_state` here because it will re-enter `esp_xtensa_poll` in waiting loop. So
-		 * implement our own waiting cycle. `xtensa_poll` does not call target state event handlers, so GDB will
-		 * not notice target state change. */
-		int64_t timeout = timeval_ms() + 100;
-		while (target->state != TARGET_HALTED) {
-			alive_sleep(10);
-			ret = xtensa_poll(target);
-			if (ret != ERROR_OK) {
-				LOG_TARGET_ERROR(target, "Failed to wait for target halt to read reset cause (%d)!",
-					ret);
-				/* FIXME: not sure that it makes sense to try to restore target state (resume) if smth
-				 * went wrong with polling, looks like fatal error, so just return */
-				return ret;
-			}
-			if (timeval_ms() >= timeout) {
-				LOG_TARGET_ERROR(target, "Timed out waiting for CPU to be reset, target state %s",
-					target_state_name(target));
-				break;
-			}
-		}
-		if (target->state != TARGET_HALTED) {
-			LOG_TARGET_ERROR(target, "Failed to wait for target halt to read reset cause (%d)!", ret);
-			return ERROR_FAIL;
-		}
+	if (target->state != TARGET_HALTED) {
+		/* Reading memory requires a halted core, and halting here can interrupt the
+		 * esptool download mode handshake ("The chip stopped responding"). */
+		esp_xtensa->reset_reason = ESP_XTENSA_RESET_RSN_DEFERRED;
+		LOG_TARGET_DEBUG(target, "Reset cause read deferred until the next halt");
+		return ERROR_OK;
 	}
-	/* we got here only if target is in halt state, so can read memory safely */
-	ret = esp_xtensa->reset_reason_fetch(target, &esp_xtensa->reset_reason, &rsn_str);
+	/* Target is halted, so memory can be read safely. */
+	int ret = esp_xtensa->reset_reason_fetch(target, &esp_xtensa->reset_reason, &rsn_str);
 	if (ret == ERROR_OK)
 		LOG_TARGET_INFO(target, "Reset cause (%d) - (%s)", esp_xtensa->reset_reason, rsn_str);
-	if (orig_state == TARGET_RUNNING) {
-		LOG_TARGET_DEBUG(target, "Resume after reset cause read");
-		ret = xtensa_resume(target, 1, 0, 1, 0);
-		if (ret != ERROR_OK) {
-			LOG_TARGET_ERROR(target, "Failed to resume target after reset cause read (%d)!", ret);
-			return ret;
-		}
-	}
-	return ERROR_OK;
+	return ret;
 }
 
 int esp_xtensa_poll(struct target *target)
