@@ -46,3 +46,12 @@ noinst_LTLIBRARIES += %D%/libespressif.la
 		%D%/esp_riscv_algorithm.h \
 		%D%/esp_semihosting.c \
 		%D%/esp_semihosting.h
+
+# Host tests need a POSIX host, so they run with "make esp-check" instead of "make check".
+EXTRA_PROGRAMS += %D%/tests/esp_riscv_trace_stream_test
+%C%_tests_esp_riscv_trace_stream_test_SOURCES = %D%/tests/esp_riscv_trace_stream_test.c
+CLEANFILES += %D%/tests/esp_riscv_trace_stream_test$(EXEEXT)
+
+.PHONY: esp-check
+esp-check: %D%/tests/esp_riscv_trace_stream_test$(EXEEXT)
+	%D%/tests/esp_riscv_trace_stream_test$(EXEEXT)

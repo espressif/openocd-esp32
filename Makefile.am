@@ -79,6 +79,7 @@ dist_esp32s31stubs_DATA = \
 SUBDIRS =
 DIST_SUBDIRS =
 bin_PROGRAMS =
+EXTRA_PROGRAMS =
 noinst_LTLIBRARIES =
 info_TEXINFOS =
 dist_man_MANS =

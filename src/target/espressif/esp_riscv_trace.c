@@ -193,8 +193,8 @@ static int write_trace_file(struct target *target, const char *path, uint32_t co
 	if (res != ERROR_OK)
 		return res;
 
-	uint32_t written_mask;
-	uint32_t wrapped_mask;
+	uint32_t written_mask = 0;
+	uint32_t wrapped_mask = 0;
 	res = esp_riscv_trace_file_write(target, &state, path, core_mask, end_status, &written_mask, &wrapped_mask);
 	if (res != ERROR_OK)
 		return res;

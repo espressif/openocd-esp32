@@ -57,6 +57,9 @@ doc/version.texi
 src/openocd
 src/openocd.exe
 
+# Host test binaries built by "make esp-check"
+src/target/espressif/tests/esp_riscv_trace_stream_test
+
 # configure/autotools output
 /build-aux/
 aclocal.m4

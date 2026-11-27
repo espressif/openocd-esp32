@@ -38,7 +38,7 @@ static void riscv_trace_work_task(void *arg)
     }
 }
 
-TEST_DECL(riscv_trace_loop, "test_riscv_trace.RiscvTraceTests*.test_riscv_trace_loop*")
+TEST_DECL(riscv_trace_workload, "test_riscv_trace.RiscvTraceTests*.test_riscv_trace_*")
 {
     for (int core = 0; core < portNUM_PROCESSORS; core++) {
         if (CONFIG_ESP_RISCV_TRACE_CORE_MASK & BIT(core)) {
@@ -54,8 +54,8 @@ ut_result_t riscv_trace_test_do(int test_num, int core_num)
 {
     (void)core_num;
 #if CONFIG_ESP_RISCV_TRACE_ENABLE
-    if (TEST_ID_MATCH(TEST_ID_PATTERN(riscv_trace_loop), test_num)) {
-        TEST_ENTRY(riscv_trace_loop)(NULL);
+    if (TEST_ID_MATCH(TEST_ID_PATTERN(riscv_trace_workload), test_num)) {
+        TEST_ENTRY(riscv_trace_workload)(NULL);
         return UT_OK;
     }
 #endif
