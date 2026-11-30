@@ -84,7 +84,7 @@ tests_esp32s3_dual_usj:
     - esp32s3
     - usb_serial_jtag
   variables:
-    TEST_RUN_BOARD_OPTS: "-b esp32s3-builtin -p test_*.*Dual -e test_*.PsramTests* *.*.test_big_binary *.*.test_big_binary_compressed"
+    TEST_RUN_BOARD_OPTS: "-b esp32s3-builtin -p test_*.*Dual test_*.PsramTestsDualOct -e test_*.PsramTestsDual *.*.test_big_binary *.*.test_big_binary_compressed"
 
 tests_esp32s3_dual_32mb:
   extends: tests_esp32s3_dual
@@ -117,7 +117,7 @@ tests_esp32s3_single_usj:
     - esp32s3
     - usb_serial_jtag
   variables:
-    TEST_RUN_BOARD_OPTS: "-b esp32s3-builtin -p test_*.*Single -e test_*.PsramTests* *.*.test_big_binary *.*.test_big_binary_compressed"
+    TEST_RUN_BOARD_OPTS: "-b esp32s3-builtin -p test_*.*Single test_*.PsramTestsSingleOct -e test_*.PsramTestsSingle *.*.test_big_binary *.*.test_big_binary_compressed"
 
 tests_esp32s3_single_32mb:
   extends: tests_esp32s3_single

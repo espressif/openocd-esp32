@@ -898,6 +898,49 @@ class PsramTestsSingle(PsramTestAppTestsSingle, PsramTestsImpl):
         PsramTestAppTestsSingle.tearDown(self)
         PsramTestsImpl.tearDown(self)
 
+class PsramTestAppTestsDualOct(DebuggerGenericTestAppTests):
+    """ Dual-core app: octal PSRAM mode, quad flash
+    """
+
+    def __init__(self, methodName='runTest'):
+        super(PsramTestAppTestsDualOct, self).__init__(methodName)
+        self.test_app_cfg.bin_dir = os.path.join('output', 'psram_dual_oct')
+        self.test_app_cfg.build_dir = os.path.join('builds', 'psram_dual_oct')
+
+
+class PsramTestAppTestsSingleOct(DebuggerGenericTestAppTests):
+    """ Single-core app: octal PSRAM mode, quad flash
+    """
+
+    def __init__(self, methodName='runTest'):
+        super(PsramTestAppTestsSingleOct, self).__init__(methodName)
+        self.test_app_cfg.bin_dir = os.path.join('output', 'psram_single_oct')
+        self.test_app_cfg.build_dir = os.path.join('builds', 'psram_single_oct')
+
+@only_for_chip(["esp32s3"])
+class PsramTestsDualOct(PsramTestAppTestsDualOct, PsramTestsImpl):
+    """ Flash-BP tests for the S3 USJ runner (octal PSRAM + quad flash).
+    """
+    def setUp(self):
+        PsramTestAppTestsDualOct.setUp(self)
+        PsramTestsImpl.setUp(self)
+
+    def tearDown(self):
+        PsramTestAppTestsDualOct.tearDown(self)
+        PsramTestsImpl.tearDown(self)
+
+@only_for_chip(["esp32s3"])
+class PsramTestsSingleOct(PsramTestAppTestsSingleOct, PsramTestsImpl):
+    """ Flash-BP tests for the S3 USJ runner (octal PSRAM + quad flash).
+    """
+    def setUp(self):
+        PsramTestAppTestsSingleOct.setUp(self)
+        PsramTestsImpl.setUp(self)
+
+    def tearDown(self):
+        PsramTestAppTestsSingleOct.tearDown(self)
+        PsramTestsImpl.tearDown(self)
+
 class PsramTestAppTestsDual32MB(DebuggerGenericTestAppTests):
     """ Base class to run tests which use PSRAM test app in dual core mode
     """

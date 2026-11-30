@@ -12,7 +12,7 @@ build_test_app_esp32s2:
 build_test_app_esp32s3:
   variables:
     CHIP_NAME: "esp32s3"
-    TEST_APP_CONFIGS: "default default_32MB svtrace_dual apptrace_gcov_dual psram_dual psram_dual_32MB default_amazon_freertos default_freertos_list_integrity single_core single_core_32MB svtrace_single apptrace_gcov_single psram_single psram_single_32MB single_core_amazon_freertos single_core_freertos_list_integrity multi_app_images_single multi_app_images_dual"
+    TEST_APP_CONFIGS: "default default_32MB svtrace_dual apptrace_gcov_dual psram_dual psram_dual_oct psram_dual_32MB default_amazon_freertos default_freertos_list_integrity single_core single_core_32MB svtrace_single apptrace_gcov_single psram_single psram_single_oct psram_single_32MB single_core_amazon_freertos single_core_freertos_list_integrity multi_app_images_single multi_app_images_dual"
   extends: .build_idf_master_test_app_template
 
 build_test_app_esp32c2:
