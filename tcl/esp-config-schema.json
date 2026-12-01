@@ -123,6 +123,15 @@
                 "location": {
                     "description": "Location of the board, e.g. for USB it will look like 'usb://<bus>-<port>[.<port>]...'.",
                     "type": "string"
+                },
+                "serial_number": {
+                    "description": "USB serial number of the debug adapter. Set by tools/esp_detect_config.py if the adapter reports one.",
+                    "type": "string"
+                },
+                "mac": {
+                    "description": "Base MAC address of the chip in lowercase, e.g. 'aa:bb:cc:dd:ee:ff'. Set by tools/esp_detect_config.py --read-mac if the read succeeds.",
+                    "type": "string",
+                    "pattern": "^([0-9a-f]{2}:){5}[0-9a-f]{2}$"
                 }
             },
             "required": [
@@ -204,6 +213,11 @@
                 "supports_new_port_syntax": {
                     "type": "boolean",
                     "description": "If true, IDEs should use 'gdb port' / 'telnet port' / 'tcl port' instead of legacy '*_port' options.",
+                    "default": false
+                },
+                "supports_detect_mac": {
+                    "type": "boolean",
+                    "description": "If true, tools/esp_detect_config.py accepts --read-mac and adds each chip's base MAC address to the detected boards.",
                     "default": false
                 }
             }

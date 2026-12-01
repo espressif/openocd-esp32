@@ -10,6 +10,7 @@ import os
 import socket
 import time
 import copy
+import re
 import tempfile
 import sys
 import shutil
@@ -28,8 +29,10 @@ class OpenOcd:
     TAPINS_NARSEL_DATALEN   = 32
     XDMREG_OCDID_NAR        = 0x40
     SHUTDOWN_TMO            = 5.0
+    MAC_FORMAT              = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 
-    def __init__(self, oocd_path, scripts_dir, iface_config, host="127.0.0.1", port=10677, iface_cmd="", usb_location=None, log_lvl=2, data_tmo=2.0):
+    def __init__(self, oocd_path, scripts_dir, iface_config, host="127.0.0.1", port=10677, iface_cmd="",
+                 usb_location=None, log_lvl=2, data_tmo=2.0, target_config=None):
         self.host       = host
         self.port       = port
         self.buf_size   = 4096
@@ -51,7 +54,10 @@ class OpenOcd:
         run_args = [oocd_path]
         if len(scripts_dir):
             run_args += ["-s", scripts_dir]
-        run_args += ["-f", iface_config, f"-d{log_lvl}", "-l", self.logfilename]
+        run_args += ["-f", iface_config]
+        if target_config:
+            run_args += ["-f", target_config]
+        run_args += [f"-d{log_lvl}", "-l", self.logfilename]
         if usb_location:
             run_args += ["-c", f"adapter usb location {usb_location}"]
         run_args += ["-c", f'gdb port disabled; telnet port disabled; tcl port {self.port}; init']
@@ -222,12 +228,41 @@ class OpenOcd:
         logging.debug(dev_serial)
         return dev_serial
 
+    @staticmethod
+    def _parse_mac(response):
+        """Extract a formatted MAC from an OpenOCD response that may include log noise."""
+        for line in response.splitlines():
+            line = line.strip().lower()
+            if OpenOcd.MAC_FORMAT.match(line):
+                return line
+        return None
 
-def start_openocd(ocd_args, iface_config, iface_cmd, usb_location):
+    def read_mac(self):
+        """Read the chip's base MAC address with esp_get_mac of the target scripts.
+
+        A RISC-V chip is read while it runs. Xtensa memory can only be read while halted. OpenOCD disables the
+        watchdogs on halt and does not enable them again, so an Xtensa chip is reset after the read.
+        """
+        if self.send("set _ESP_ARCH").strip() == "xtensa":
+            try:
+                self.send("halt 1000")
+                response = self.send("esp_get_mac format")
+            finally:
+                self.send("reset run")
+        else:
+            response = self.send("esp_get_mac format")
+        mac = self._parse_mac(response)
+        if mac in ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"):
+            return None
+        return mac
+
+
+def start_openocd(ocd_args, iface_config, iface_cmd, usb_location, target_config=None):
     """Start OpenOCD and connect to its TCL port. Use the result in a 'with' statement to stop OpenOCD."""
     ocd = None
     try:
-        ocd = OpenOcd(iface_config=iface_config, iface_cmd=iface_cmd, usb_location=usb_location, **ocd_args)
+        ocd = OpenOcd(iface_config=iface_config, iface_cmd=iface_cmd, usb_location=usb_location,
+                      target_config=target_config, **ocd_args)
         ocd.connect(tmo=5)
     except OpenOcdInstanceConflictError:
         # no need to call cleanup()
@@ -290,6 +325,31 @@ def detect_and_populate_config(ocd_args, iface_config, iface_id, iface_cmd, usb_
     return iface_boards,devices
 
 
+def read_boards_mac(ocd_args, iface_config, iface_cmd, boards):
+    """Add the chip's base MAC address to the board entries, read once per USB location.
+
+    OpenOCD is started with the interface config of the detection and the chip's own target config.
+    """
+    for loc in dict.fromkeys(b["location"] for b in boards):
+        loc_boards = [b for b in boards if b["location"] == loc]
+        target_config = os.path.join("target", loc_boards[0]["target"] + ".cfg")
+        try:
+            with start_openocd(ocd_args, iface_config, iface_cmd, loc.replace("usb://", "", 1),
+                               target_config) as ocd:
+                mac = ocd.read_mac()
+        except OpenOcdInstanceConflictError:
+            raise
+        except Exception as e:
+            logging.info("Failed to read MAC @ %s: %s", loc, str(e) if str(e) else type(e).__name__)
+            continue
+        if not mac:
+            logging.info("No valid MAC read @ %s", loc)
+            continue
+        logging.info("Read MAC %s @ %s", mac, loc)
+        for b in loc_boards:
+            b["mac"] = mac
+
+
 def main():  # type: () -> None
 
     parser = argparse.ArgumentParser('Espressif OpenOCD Config Detecting Tool')
@@ -302,6 +362,9 @@ def main():  # type: () -> None
     parser.add_argument('--port', '-p', help='OpenOCD TCL port number', type=int, default=10677)
     parser.add_argument('--output', '-o', help='Output filename', type=str, default="stdout")
     parser.add_argument('--timeout', '-t', help='Communication timeout', type=float, default=3.0)
+    parser.add_argument('--read-mac', '-m', action='store_true',
+                        help='Read the base MAC address of each detected chip. A chip whose memory cannot be read '
+                             'while it runs (Xtensa) is halted and reset.')
 
     args = parser.parse_args()
 
@@ -337,6 +400,8 @@ def main():  # type: () -> None
         try:
             iface_boards,extra_devs = detect_and_populate_config(ocd_args, iface_config, iface["id"],
                                                                  iface["command"], None, esp_cfg)
+            if args.read_mac:
+                read_boards_mac(ocd_args, iface_config, iface["command"], iface_boards)
         except OpenOcdInstanceConflictError:
             # error message is already printed
             sys.exit(-1)
@@ -350,6 +415,8 @@ def main():  # type: () -> None
             try:
                 extra_iface_boards,_ = detect_and_populate_config(ocd_args, iface_config, iface["id"],
                                                                   iface["command"], dev, esp_cfg)
+                if args.read_mac:
+                    read_boards_mac(ocd_args, iface_config, iface["command"], extra_iface_boards)
             except OpenOcdInstanceConflictError:
                 # error message is already printed
                 sys.exit(-1)

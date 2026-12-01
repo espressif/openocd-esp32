@@ -606,6 +606,7 @@
         }
     ],
     "openocd_feature_flags_ide": {
-        "supports_new_port_syntax": true
+        "supports_new_port_syntax": true,
+        "supports_detect_mac": true
     }
 }
