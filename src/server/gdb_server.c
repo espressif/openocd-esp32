@@ -2129,104 +2129,22 @@ static int decode_xfer_read(char const *buf, char **annex, int *ofs, unsigned in
 	return ERROR_OK;
 }
 
-static int generate_memory_map_xml(struct target_memory_map *memory_map, char **xml, int *pos, int *size)
+static int compare_bank(const void *a, const void *b)
 {
-	int retval = ERROR_OK;
+	struct flash_bank *b1, *b2;
+	b1 = *((struct flash_bank **)a);
+	b2 = *((struct flash_bank **)b);
 
-	xml_printf(&retval, xml, pos, size, "<memory-map>\n");
-
-	for (unsigned int i = 0; i < memory_map->num_regions; i++) {
-		struct target_memory_region *region = &memory_map->regions[i];
-
-		switch (region->type) {
-			case MEMORY_TYPE_RAM:
-			case MEMORY_TYPE_RW:
-				xml_printf(&retval, xml, pos, size,
-					"<memory type=\"ram\" start=\"" TARGET_ADDR_FMT "\" "
-					"length=\"0x%x\"/>\n",
-					region->start, region->length);
-				break;
-
-			case MEMORY_TYPE_FLASH:
-				xml_printf(&retval, xml, pos, size,
-					"<memory type=\"flash\" start=\"" TARGET_ADDR_FMT "\" "
-					"length=\"0x%x\">\n"
-					"<property name=\"blocksize\">0x%x</property>\n"
-					"</memory>\n",
-					region->start, region->length, region->block_size);
-				break;
-
-			case MEMORY_TYPE_ROM:
-				xml_printf(&retval, xml, pos, size,
-					"<memory type=\"rom\" start=\"" TARGET_ADDR_FMT "\" "
-					"length=\"0x%x\"/>\n",
-					region->start, region->length);
-				break;
-		}
-	}
-
-	xml_printf(&retval, xml, pos, size, "</memory-map>\n");
-
-	return retval;
-}
-
-static void print_memory_map(const struct target_memory_map *memory_map)
-{
-	if (!memory_map || !memory_map->regions) {
-		LOG_ERROR("Invalid memory map");
-		return;
-	}
-
-	LOG_USER("Memory Map (%d regions):", memory_map->num_regions);
-	LOG_USER("----------------------------------------");
-	LOG_USER("Type    Start Addr    Length    BlockSize");
-	LOG_USER("----------------------------------------");
-
-	for (unsigned int i = 0; i < memory_map->num_regions; i++) {
-		const struct target_memory_region *region = &memory_map->regions[i];
-		const char *type_str;
-
-		switch (region->type) {
-			case MEMORY_TYPE_RAM:
-				type_str = "RAM";
-				break;
-			case MEMORY_TYPE_RW:
-				type_str = "R/W";
-				break;
-			case MEMORY_TYPE_FLASH:
-				type_str = "FLASH";
-				break;
-			case MEMORY_TYPE_ROM:
-				type_str = "ROM";
-				break;
-			default:
-				type_str = "?";
-				break;
-		}
-
-		LOG_USER("%-7s 0x%08" PRIx64 "  0x%08x  0x%08x",
-			type_str,
-			region->start,
-			region->length,
-			region->block_size);
-	}
-	LOG_USER("----------------------------------------");
-}
-
-static int compare_memory_regions(const void *a, const void *b)
-{
-	const struct target_memory_region *r1 = a;
-	const struct target_memory_region *r2 = b;
-
-	if (r1->start == r2->start)
+	if (b1->base == b2->base)
 		return 0;
-	else if (r1->start > r2->start)
+	else if (b1->base > b2->base)
 		return 1;
 	else
 		return -1;
 }
 
-static int gdb_memory_map(struct connection *connection, char const *packet, int packet_size)
+static int gdb_memory_map(struct connection *connection,
+		char const *packet, int packet_size)
 {
 	/* We get away with only specifying flash here. Regions that are not
 	 * specified are treated as if we provided no memory map(if not we
@@ -2245,8 +2163,8 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 	int offset;
 	int length;
 	char *separator;
+	target_addr_t ram_start = 0;
 	unsigned int target_flash_banks = 0;
-	struct target_memory_map memory_map = { .regions = NULL, .num_regions = 0, .capacity = 0 };
 
 	/* skip command character */
 	packet += 23;
@@ -2254,9 +2172,12 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 	offset = strtoul(packet, &separator, 16);
 	length = strtoul(separator + 1, &separator, 16);
 
-	if (target->type->get_gdb_memory_map)
-		target->type->get_gdb_memory_map(target, &memory_map);
+	xml_printf(&retval, &xml, &pos, &size, "<memory-map>\n");
 
+	/* Sort banks in ascending order.  We need to report non-flash
+	 * memory as ram (or rather read/write) by default for GDB, since
+	 * it has no concept of non-cacheable read/write memory (i/o etc).
+	 */
 	banks = malloc(sizeof(struct flash_bank *)*flash_get_bank_count());
 
 	for (unsigned int i = 0; i < flash_get_bank_count(); i++) {
@@ -2272,34 +2193,42 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 		banks[target_flash_banks++] = p;
 	}
 
+	qsort(banks, target_flash_banks, sizeof(struct flash_bank *),
+		compare_bank);
+
 	for (unsigned int i = 0; i < target_flash_banks; i++) {
 		unsigned int sector_size = 0;
 		unsigned int group_len = 0;
-		struct target_memory_region region = { 0 };
 
 		p = banks[i];
 
+		if (ram_start < p->base)
+			xml_printf(&retval, &xml, &pos, &size,
+				"<memory type=\"ram\" start=\"" TARGET_ADDR_FMT "\" "
+				"length=\"" TARGET_ADDR_FMT "\"/>\n",
+				ram_start, p->base - ram_start);
+
 		if (p->read_only) {
-			region.type = MEMORY_TYPE_ROM;
-			region.start = p->base;
-			region.length = p->size;
-			region.block_size = 0;
-			target_add_memory_region(&memory_map, &region);
+			xml_printf(&retval, &xml, &pos, &size,
+				"<memory type=\"rom\" start=\"" TARGET_ADDR_FMT "\" "
+				"length=\"0x%x\"/>\n",
+				p->base, p->size);
 		} else {
 			if (p->num_sectors == 0) {
-				region.type = MEMORY_TYPE_FLASH;
-				region.start = p->base;
-				region.length = p->size;
-				region.block_size = p->size;
-				target_add_memory_region(&memory_map, &region);
+				xml_printf(&retval, &xml, &pos, &size,
+					"<memory type=\"flash\" "
+						"start=\"" TARGET_ADDR_FMT "\" "
+						"length=\"0x%x\">"
+						"<property name=\"blocksize\">0x%x</property>\n"
+					"</memory>\n", p->base, p->size, p->size);
 			}
 
 			/* Report adjacent groups of same-size sectors.  So for
-			* example top boot CFI flash will list an initial region
-			* with several large sectors (maybe 128KB) and several
-			* smaller ones at the end (maybe 32KB).  STR7 will have
-			* regions with 8KB, 32KB, and 64KB sectors; etc.
-			*/
+			 * example top boot CFI flash will list an initial region
+			 * with several large sectors (maybe 128KB) and several
+			 * smaller ones at the end (maybe 32KB).  STR7 will have
+			 * regions with 8KB, 32KB, and 64KB sectors; etc.
+			 */
 			for (unsigned int j = 0; j < p->num_sectors; j++) {
 				// Maybe start a new group of sectors
 				if (sector_size == 0) {
@@ -2310,8 +2239,12 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 						LOG_WARNING("The rest of bank will not show in gdb memory map.");
 						break;
 					}
-					region.type = MEMORY_TYPE_FLASH;
-					region.start = p->base + p->sectors[j].offset;
+					target_addr_t start;
+					start = p->base + p->sectors[j].offset;
+					xml_printf(&retval, &xml, &pos, &size,
+						"<memory type=\"flash\" "
+						"start=\"" TARGET_ADDR_FMT "\" ",
+						start);
 					sector_size = p->sectors[j].size;
 					group_len = sector_size;
 				} else {
@@ -2319,74 +2252,44 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 				}
 
 				/* Does this finish a group of sectors?
-				* If not, continue an already-started group.
-				*/
+				 * If not, continue an already-started group.
+				 */
 				if (j < p->num_sectors - 1
 						&& p->sectors[j + 1].size == sector_size
 						&& p->sectors[j + 1].offset == p->sectors[j].offset + sector_size
 						&& p->sectors[j + 1].offset + p->sectors[j + 1].size <= p->size)
 					continue;
 
-				region.length = group_len;
-				region.block_size = sector_size;
-				target_add_memory_region(&memory_map, &region);
+				xml_printf(&retval, &xml, &pos, &size,
+					"length=\"0x%x\">\n"
+					"<property name=\"blocksize\">"
+					"0x%x</property>\n"
+					"</memory>\n",
+					group_len,
+					sector_size);
 				sector_size = 0;
 			}
 		}
+
+		ram_start = p->base + p->size;
 	}
+
+	if (ram_start != 0)
+		xml_printf(&retval, &xml, &pos, &size,
+			"<memory type=\"ram\" start=\"" TARGET_ADDR_FMT "\" "
+			"length=\"" TARGET_ADDR_FMT "\"/>\n",
+			ram_start, target_address_max(target) - ram_start + 1);
+	/* ELSE a flash chip could be at the very end of the address space, in
+	 * which case ram_start will be precisely 0 */
 
 	free(banks);
 
-	assert(memory_map.regions);
+	xml_printf(&retval, &xml, &pos, &size, "</memory-map>\n");
 
-	/* Sort all regions by start address in ascending order */
-	qsort(memory_map.regions, memory_map.num_regions, sizeof(struct target_memory_region), compare_memory_regions);
-
-	/* We need to report non-flash memory as ram (or rather read/write) by default for GDB,
-	 * since it has no concept of non-cacheable read/write memory (i/o etc).
-	 */
-	target_addr_t current_addr = 0;
-	struct target_memory_region ram_regions[memory_map.num_regions + 1]; /* max gap count between added regions */
-	unsigned int ram_region_cnt = 0;
-
-	for (unsigned int i = 0; i < memory_map.num_regions; i++) {
-		struct target_memory_region *existing = &memory_map.regions[i];
-
-		if (current_addr < existing->start) {
-			ram_regions[ram_region_cnt].type = MEMORY_TYPE_RW;
-			ram_regions[ram_region_cnt].start = current_addr;
-			ram_regions[ram_region_cnt].length = existing->start - current_addr;
-			ram_regions[ram_region_cnt].block_size = 0;
-			ram_region_cnt++;
-		}
-
-		current_addr = existing->start + existing->length;
-	}
-
-	/* Add final RAM region if needed */
-	if (current_addr < target_address_max(target)) {
-		ram_regions[ram_region_cnt].type = MEMORY_TYPE_RW;
-		ram_regions[ram_region_cnt].start = current_addr;
-		ram_regions[ram_region_cnt].length = target_address_max(target) - current_addr + 1;
-		ram_regions[ram_region_cnt].block_size = 0;
-		ram_region_cnt++;
-	}
-
-	for (unsigned int i = 0; i < ram_region_cnt; i++)
-		target_add_memory_region(&memory_map, &ram_regions[i]);
-
-	/* Sort is not needed here, but for the pretty print we do it anyway */
-	qsort(memory_map.regions, memory_map.num_regions, sizeof(struct target_memory_region), compare_memory_regions);
-	print_memory_map(&memory_map);
-
-	if (memory_map.num_regions > 0) {
-		retval = generate_memory_map_xml(&memory_map, &xml, &pos, &size);
-		if (retval != ERROR_OK) {
-			free(xml);
-			free(memory_map.regions);
-			gdb_error(connection, retval);
-			return retval;
-		}
+	if (retval != ERROR_OK) {
+		free(xml);
+		gdb_error(connection, retval);
+		return retval;
 	}
 
 	if (offset + length > pos)
@@ -2399,7 +2302,6 @@ static int gdb_memory_map(struct connection *connection, char const *packet, int
 
 	free(t);
 	free(xml);
-	free(memory_map.regions);
 	return ERROR_OK;
 }
 
