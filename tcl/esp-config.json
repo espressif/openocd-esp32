@@ -67,7 +67,7 @@
         {
             "id": "esp32s31",
             "name": "ESP32-S31",
-            "idcode": "0x00020C25"
+            "idcode": "0x00020c25"
         }
     ],
     "interfaces": [

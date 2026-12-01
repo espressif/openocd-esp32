@@ -258,9 +258,9 @@ def detect_and_populate_config(ocd_args, iface_config, iface_id, iface_cmd, usb_
         for tap in ocd.taps():
             logging.info("Found TAP %s, idcode %s, ocdid %s", tap["name"], tap["idcode"], tap["ocdid"])
             for tgt in esp_cfg["targets"]:
-                if tgt["idcode"] != tap["idcode"]:
+                if tgt["idcode"].lower() != tap["idcode"].lower():
                     continue
-                if tgt.get("ocdid") != tap["ocdid"]:
+                if (tgt.get("ocdid") or "").lower() != (tap["ocdid"] or "").lower():
                     continue
                 logging.info("Matched idcode %s, ocdid %s for target %s", tap["idcode"], tap["ocdid"], tgt["name"])
 
