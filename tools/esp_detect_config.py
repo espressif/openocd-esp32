@@ -27,6 +27,7 @@ class OpenOcd:
     TAPINS_NARSEL_ADRLEN    = 8
     TAPINS_NARSEL_DATALEN   = 32
     XDMREG_OCDID_NAR        = 0x40
+    SHUTDOWN_TMO            = 5.0
 
     def __init__(self, oocd_path, scripts_dir, iface_config, host="127.0.0.1", port=10677, iface_cmd="", usb_location=None, log_lvl=2, data_tmo=2.0):
         self.host       = host
@@ -85,8 +86,11 @@ class OpenOcd:
             self.proc.wait(0.3)
         except:
             logging.warning("Failed to wait for OpenOCD exit!")
-        with open(self.logfilename, mode='rb') as f:
-            logging.debug(f.read().decode("utf-8"))
+        try:
+            with open(self.logfilename, mode='rb') as f:
+                logging.debug(f.read().decode("utf-8", errors="replace"))
+        except OSError as e:
+            logging.warning("Failed to read log file '%s': %s!", self.logfilename, e)
 
     def cleanup(self):
         if not os.path.exists(self.logfilename):
@@ -106,8 +110,8 @@ class OpenOcd:
                 ret_code = self.proc.poll()
                 if ret_code or time.time() >= deadline:
                     logging.info(f"Failed to connect to OpenOCD (exit code {ret_code}).")
-                    if ret_code:
-                        self.proc.kill()
+                    # Also when it still runs. An instance left behind keeps the adapter busy.
+                    self.proc.kill()
                     self.readout_all_output()
                     raise
             else:
@@ -116,31 +120,32 @@ class OpenOcd:
         return self
 
     def disconnect(self):
+        """Shut OpenOCD down and wait for it. A killed OpenOCD leaves the chip in debugger attached state."""
+        if self.sock:
+            try:
+                self.send("shutdown")
+            except OSError as e:
+                logging.debug("No reply to shutdown: %s", e)
+            finally:
+                self.sock.close()
+                self.sock = None
         try:
-            self._disconnect()
-        except:
-            raise
-        finally:
+            self.proc.wait(OpenOcd.SHUTDOWN_TMO)
+        except subprocess.TimeoutExpired:
+            logging.warning("OpenOCD did not exit in %.1f s, kill it!", OpenOcd.SHUTDOWN_TMO)
             self.proc.kill()
-            self.readout_all_output()
+            self.proc.wait()
+        self.readout_all_output()
 
     def __enter__(self):
-        self.connect()
+        return self
 
     def __exit__(self, type, value, traceback):
         self.disconnect()
+        self.cleanup()
 
     def _connect(self, tmo=0.5):
         self.sock = socket.create_connection((self.host, self.port), timeout=tmo)
-
-    def _disconnect(self):
-        if not self.sock:
-            return
-        try:
-            self.send("exit")
-        finally:
-            if self.sock:
-                self.sock.close()
 
     def send(self, cmd):
         """Send a command string to TCL RPC. Return the result that was read."""
@@ -158,10 +163,12 @@ class OpenOcd:
         while True:
             try:
                 chunk = self.sock.recv(self.buf_size)
+                if not chunk:
+                    raise ConnectionResetError("OpenOCD closed the connection")
                 data += chunk
                 if bytes(OpenOcd.COMMAND_TOKEN, encoding="utf-8") in chunk:
                     break
-            except TimeoutError:
+            except socket.timeout:  # not a TimeoutError before Python 3.10
                 pass
             if time.time() >= deadline:
                 raise TimeoutError
@@ -216,11 +223,11 @@ class OpenOcd:
         return dev_serial
 
 
-def detect_and_populate_config(oocd, scripts, log_lvl, data_tmo, config_file, host, port,
-                               iface_id, iface_cmd, usb_location, esp_cfg):
+def start_openocd(ocd_args, iface_config, iface_cmd, usb_location):
+    """Start OpenOCD and connect to its TCL port. Use the result in a 'with' statement to stop OpenOCD."""
     ocd = None
     try:
-        ocd = OpenOcd(oocd, scripts, config_file, host, port, iface_cmd, usb_location, log_lvl, data_tmo)
+        ocd = OpenOcd(iface_config=iface_config, iface_cmd=iface_cmd, usb_location=usb_location, **ocd_args)
         ocd.connect(tmo=5)
     except OpenOcdInstanceConflictError:
         # no need to call cleanup()
@@ -235,8 +242,11 @@ def detect_and_populate_config(oocd, scripts, log_lvl, data_tmo, config_file, ho
         if ocd:
             ocd.cleanup()
         raise OpenOcdRunError()
+    return ocd
 
-    try:
+
+def detect_and_populate_config(ocd_args, iface_config, iface_id, iface_cmd, usb_location, esp_cfg):
+    with start_openocd(ocd_args, iface_config, iface_cmd, usb_location) as ocd:
         devices = ocd.usb_devices()
         curr_dev = ocd.default_usb_device()
         serial = ocd.serial_number()
@@ -277,9 +287,6 @@ def detect_and_populate_config(oocd, scripts, log_lvl, data_tmo, config_file, ho
                 if not found:
                     logging.debug("No board entry found for idcode %s target %s @ iface %s!",
                                     tgt["idcode"], tgt["name"], iface_id)
-    finally:
-        ocd.disconnect()
-        ocd.cleanup()
     return iface_boards,devices
 
 
@@ -320,35 +327,35 @@ def main():  # type: () -> None
     cfg_out["boards"] = []
     cfg_out.pop("interfaces", None)
 
+    ocd_args = {"oocd_path": args.oocd, "scripts_dir": args.scripts, "host": args.host, "port": args.port,
+                "log_lvl": ocd_log_level, "data_tmo": args.timeout}
+
     for iface in esp_cfg["interfaces"]:
         logging.info("Check interface %s", iface)
         extra_devs = []
+        iface_config = os.path.join("interface", iface["config_file"])
         try:
-            iface_boards,extra_devs = detect_and_populate_config(args.oocd, args.scripts, ocd_log_level, args.timeout,
-                                                                 os.path.join("interface", iface["config_file"]),
-                                                                 args.host, args.port,
-                                                                 iface["id"], iface["command"], None, esp_cfg)
-        except OpenOcdRunError as e:
-            logging.info("Skip interface %s: %s", iface["id"], str(e) if str(e) else "OpenOCD run error")
-            continue
+            iface_boards,extra_devs = detect_and_populate_config(ocd_args, iface_config, iface["id"],
+                                                                 iface["command"], None, esp_cfg)
         except OpenOcdInstanceConflictError:
             # error message is already printed
             sys.exit(-1)
+        except OpenOcdRunError as e:
+            logging.info("Skip interface %s: %s", iface["id"], str(e) if str(e) else "OpenOCD run error")
+            continue
         cfg_out["boards"].extend(iface_boards)
 
         for dev in extra_devs:
             logging.info("Check interface %s @ %s", iface, dev)
             try:
-                extra_iface_boards,_ = detect_and_populate_config(args.oocd, args.scripts, ocd_log_level, args.timeout,
-                                                            os.path.join("interface", iface["config_file"]),
-                                                            args.host, args.port,
-                                                            iface["id"], iface["command"], dev, esp_cfg)
-            except OpenOcdRunError as e:
-                logging.info("Skip interface %s @ %s: %s", iface["id"], dev, str(e) if str(e) else "OpenOCD run error")
-                continue
+                extra_iface_boards,_ = detect_and_populate_config(ocd_args, iface_config, iface["id"],
+                                                                  iface["command"], dev, esp_cfg)
             except OpenOcdInstanceConflictError:
                 # error message is already printed
                 sys.exit(-1)
+            except OpenOcdRunError as e:
+                logging.info("Skip interface %s @ %s: %s", iface["id"], dev, str(e) if str(e) else "OpenOCD run error")
+                continue
             cfg_out["boards"].extend(extra_iface_boards)
 
     if args.output == "stdout":
