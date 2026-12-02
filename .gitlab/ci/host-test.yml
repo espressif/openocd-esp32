@@ -195,6 +195,7 @@ test_board_detector_brnowin10:
     - python testing\esp\check_esp_config.py esp-config.json -c esp32c6 -i usb_serial_jtag -d 4 -n 2 -m
     - python testing\esp\check_esp_config.py esp-config.json -c esp32p4 -i usb_serial_jtag -d 4 -m
     - python testing\esp\check_esp_config.py esp-config.json -c esp32s3 -i usb_serial_jtag -d 4 -m
+    - python testing\esp\check_esp_config.py esp-config.json -c esp32s31 -i usb_serial_jtag -d 4 -m
     - python testing\esp\check_esp_config.py esp-config.json -c esp32h2 -i jtag -d 4 -m
     - python testing\esp\check_esp_config.py esp-config.json -c esp32 -i jtag -d 4 -m
     - python testing\esp\check_esp_config.py esp-config.json -c esp32c5 -i esp_usb_bridge -d 4 -m
