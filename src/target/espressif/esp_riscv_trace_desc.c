@@ -52,6 +52,7 @@ static void parse_ocd_hdr(struct target *target, const uint8_t *buf, struct esp_
 	hdr->magic = target_buffer_get_u32(target, buf + RVOC_HDR_OFF_MAGIC);
 	hdr->abi_version = buf[RVOC_HDR_OFF_ABI_VERSION];
 	hdr->core_count = buf[RVOC_HDR_OFF_CORE_COUNT];
+	hdr->session_tag = target_buffer_get_u16(target, buf + RVOC_HDR_OFF_SESSION_TAG);
 	hdr->snapshot = target_buffer_get_u32(target, buf + RVOC_HDR_OFF_SNAPSHOT);
 	hdr->start = target_buffer_get_u32(target, buf + RVOC_HDR_OFF_START);
 	hdr->stop = target_buffer_get_u32(target, buf + RVOC_HDR_OFF_STOP);
@@ -76,11 +77,19 @@ static int read_ocd_desc(struct target *target, uint32_t *addr, struct esp_riscv
 	parse_ocd_hdr(target, buf, &ocd->hdr);
 
 	const struct esp_riscv_trace_ocd_hdr *hdr = &ocd->hdr;
-	if (hdr->magic != RVOC_MAGIC || hdr->abi_version != RVOC_ABI_VERSION ||
-		hdr->core_count == 0 || hdr->core_count > ESP_RISCV_TRACE_MAX_CORES) {
-		LOG_ERROR("Unsupported RISC-V trace descriptor @ 0x%" PRIx32
-			" (magic 0x%08" PRIx32 ", ABI %u, cores %u)", *addr, hdr->magic, hdr->abi_version,
-			hdr->core_count);
+	if (hdr->magic != RVOC_MAGIC) {
+		LOG_ERROR("Unsupported RISC-V trace descriptor @ 0x%" PRIx32 " (magic 0x%08" PRIx32 ")", *addr,
+			hdr->magic);
+		return ERROR_FAIL;
+	}
+	if (hdr->abi_version != RVOC_ABI_VERSION) {
+		LOG_ERROR("RISC-V trace descriptor @ 0x%" PRIx32 " has ABI %u, OpenOCD supports ABI %u. %s", *addr,
+			hdr->abi_version, RVOC_ABI_VERSION, hdr->abi_version < RVOC_ABI_VERSION ?
+			"The application needs a newer ESP-IDF." : "Update OpenOCD.");
+		return ERROR_FAIL;
+	}
+	if (hdr->core_count == 0 || hdr->core_count > ESP_RISCV_TRACE_MAX_CORES) {
+		LOG_ERROR("Unsupported RISC-V trace descriptor @ 0x%" PRIx32 " (cores %u)", *addr, hdr->core_count);
 		return ERROR_FAIL;
 	}
 	if (hdr->snapshot == 0) {
@@ -88,12 +97,12 @@ static int read_ocd_desc(struct target *target, uint32_t *addr, struct esp_riscv
 		return ERROR_FAIL;
 	}
 
-	res = target_read_buffer(target, *addr + RVOC_HDR_SIZE, hdr->core_count * RVOC_CORE_SIZE, buf);
+	/* Only the core entries, so the header used is the one checked above */
+	res = target_read_buffer(target, RVOC_CORE_ADDR(*addr, 0), hdr->core_count * RVOC_CORE_SIZE, buf);
 	if (res != ERROR_OK)
 		return res;
 	for (unsigned int i = 0; i < hdr->core_count; i++)
 		parse_ocd_core(target, buf + i * RVOC_CORE_SIZE, &ocd->cores[i]);
-
 	return ERROR_OK;
 }
 
@@ -141,15 +150,16 @@ static void parse_snapshot_desc(struct target *target, const uint8_t *buf, struc
 
 /* Reads a consistent snapshot. Retries while write_seq is odd or changes during the read. */
 static int read_snapshot(struct target *target, uint32_t addr, struct esp_riscv_trace_snapshot_desc *snap,
-	struct esp_riscv_trace_snapshot_core_desc *cores, struct esp_riscv_trace_snapshot_raw *raw)
+	struct esp_riscv_trace_snapshot_core_desc *cores, struct esp_riscv_trace_snapshot_raw *raw,
+	bool *snapshot_busy)
 {
 	uint8_t buf[ESP_RISCV_TRACE_MAX_CORES * RVTS_CORE_DESC_SIZE];
 
 	for (int attempt = 0; attempt < RVTS_READ_RETRIES; attempt++) {
-		int res = target_read_buffer(target, addr, RVTS_DESC_SIZE, buf);
+		int res = target_read_buffer(target, addr, RVTS_DESC_SIZE, raw->desc);
 		if (res != ERROR_OK)
 			return res;
-		parse_snapshot_desc(target, buf, snap);
+		parse_snapshot_desc(target, raw->desc, snap);
 
 		if (snap->magic != RVTS_MAGIC || snap->abi_major != RVTS_ABI_MAJOR ||
 			snap->snapshot_desc_size != RVTS_DESC_SIZE || snap->core_desc_size != RVTS_CORE_DESC_SIZE ||
@@ -183,25 +193,27 @@ static int read_snapshot(struct target *target, uint32_t addr, struct esp_riscv_
 				return ERROR_FAIL;
 			}
 		}
-		res = target_read_buffer(target, addr, RVTS_DESC_SIZE, raw->desc);
-		if (res != ERROR_OK)
-			return res;
 		for (unsigned int i = 0; i < snap->core_count; i++)
 			memcpy(raw->cores[i], buf + i * RVTS_CORE_DESC_SIZE, RVTS_CORE_DESC_SIZE);
 		return ERROR_OK;
 	}
 
 	LOG_ERROR("RISC-V trace snapshot kept changing while reading");
+	if (snapshot_busy)
+		*snapshot_busy = true;
 	return ERROR_FAIL;
 }
 
 /* Reads the OpenOCD descriptor and the snapshot it points at. */
-int esp_riscv_trace_read_target_state(struct target *target, struct esp_riscv_trace_target_state *state)
+int esp_riscv_trace_read_target_state(struct target *target, struct esp_riscv_trace_target_state *state,
+	bool *snapshot_busy)
 {
+	if (snapshot_busy)
+		*snapshot_busy = false;
 	int res = read_ocd_desc(target, &state->ocd_addr, &state->ocd);
 	if (res != ERROR_OK)
 		return res;
-	return read_snapshot(target, state->ocd.hdr.snapshot, &state->snap, state->cores, &state->raw);
+	return read_snapshot(target, state->ocd.hdr.snapshot, &state->snap, state->cores, &state->raw, snapshot_busy);
 }
 
 /* Reads the app ELF SHA-256. Fails when the firmware does not publish it. */
@@ -211,6 +223,35 @@ int esp_riscv_trace_read_app_sha256(struct target *target, const struct esp_risc
 	if (!snap->app_elf_sha256_addr || snap->app_elf_sha256_size != RVTS_SHA256_SIZE)
 		return ERROR_FAIL;
 	return target_read_buffer(target, snap->app_elf_sha256_addr, RVTS_SHA256_SIZE, sha);
+}
+
+/* Reads the RVOC header and core_count core entries at addr in one read, without checking them. */
+int esp_riscv_trace_read_ocd(struct target *target, uint32_t addr, unsigned int core_count,
+	struct esp_riscv_trace_ocd *ocd)
+{
+	memset(ocd, 0, sizeof(*ocd));
+	if (core_count == 0 || core_count > ESP_RISCV_TRACE_MAX_CORES)
+		return ERROR_FAIL;
+	uint8_t buf[RVOC_HDR_SIZE + ESP_RISCV_TRACE_MAX_CORES * RVOC_CORE_SIZE];
+	int res = target_read_buffer(target, addr, RVOC_HDR_SIZE + core_count * RVOC_CORE_SIZE, buf);
+	if (res != ERROR_OK)
+		return res;
+	parse_ocd_hdr(target, buf, &ocd->hdr);
+	for (unsigned int i = 0; i < core_count; i++)
+		parse_ocd_core(target, RVOC_CORE_ADDR(buf, i), &ocd->cores[i]);
+	return ERROR_OK;
+}
+
+int esp_riscv_trace_read_ocd_core(struct target *target, uint32_t addr, unsigned int core_id,
+	struct esp_riscv_trace_ocd_core *core)
+{
+	uint8_t buf[RVOC_CORE_SIZE];
+
+	int res = target_read_buffer(target, RVOC_CORE_ADDR(addr, core_id), sizeof(buf), buf);
+	if (res != ERROR_OK)
+		return res;
+	parse_ocd_core(target, buf, core);
+	return ERROR_OK;
 }
 
 bool esp_riscv_trace_core_is_stopped(const struct esp_riscv_trace_snapshot_core_desc *core)

@@ -98,6 +98,8 @@ struct esp_riscv_common {
 	target_addr_t rtccntl_reset_state_reg;	/* to read reset cause */
 	void (*print_reset_reason)(struct target *target, uint32_t reset_reason_reg_val);
 	bool was_reset;
+	/* Resets the hart reported. A change across a sequence of target accesses means the target reset. */
+	uint32_t reset_count;
 	struct esp_riscv_boot_mode_info boot_mode;
 	const struct esp_riscv_reg_class *chip_specific_registers;
 	size_t chip_specific_registers_size;
@@ -126,6 +128,7 @@ static inline int esp_riscv_on_reset(struct target *target)
 	LOG_TARGET_DEBUG(target, "on reset!");
 	struct esp_riscv_common *esp_riscv = target_to_esp_riscv(target);
 	esp_riscv->was_reset = true;
+	esp_riscv->reset_count++;
 	esp_riscv_boot_mode_invalidate(esp_riscv);
 	/* clear previous apptrace ctrl_addr to avoid invalid tracing control block usage during/after reset */
 	esp_riscv->apptrace.ctrl_addr = 0;

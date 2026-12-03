@@ -99,15 +99,18 @@
 
 /* RISC-V trace OpenOCD control "RVOC". Must be in sync with ESP-IDF esp_riscv_trace_ocd.h */
 #define RVOC_MAGIC                     0x434F5652
-#define RVOC_ABI_VERSION               1
+#define RVOC_ABI_VERSION               2
 #define RVOC_HDR_SIZE                  20
 #define RVOC_CORE_SIZE                 40
 #define RVOC_BANK_COUNT                2
 
-/* esp_riscv_trace_ocd_hdr_t offsets. cores[] follows the header. */
+#define RVOC_CORE_ADDR(base, core) ((base) + RVOC_HDR_SIZE + (core) * RVOC_CORE_SIZE)
+
+/* esp_riscv_trace_ocd_hdr_t offsets */
 #define RVOC_HDR_OFF_MAGIC             0
 #define RVOC_HDR_OFF_ABI_VERSION       4
 #define RVOC_HDR_OFF_CORE_COUNT        5
+#define RVOC_HDR_OFF_SESSION_TAG       6
 #define RVOC_HDR_OFF_SNAPSHOT          8
 #define RVOC_HDR_OFF_START             12
 #define RVOC_HDR_OFF_STOP              16
@@ -134,15 +137,17 @@
 #define RVOC_STATE_STREAMING           1
 #define RVOC_STATE_LOOPING             2
 #define RVOC_STATE_STOPPED             3
-#define RVOC_STATE_OVERRUN             4
-#define RVOC_STATE_ERROR               5
+#define RVOC_STATE_ERROR               4
 
 /* esp_riscv_trace_ocd_error_t */
 #define RVOC_CORE_ERR_NONE             0
-#define RVOC_CORE_ERR_OVERRUN          1
-#define RVOC_CORE_ERR_FIFO_OVF         2
-#define RVOC_CORE_ERR_HEAD_INVALID     3
-#define RVOC_CORE_ERR_FIFO_TIMEOUT     4
+#define RVOC_CORE_ERR_FIFO_OVF         1
+#define RVOC_CORE_ERR_HEAD_INVALID     2
+#define RVOC_CORE_ERR_FIFO_TIMEOUT     3
+#define RVOC_CORE_ERR_BANK_LOST        4
+
+/* Session tag passed to start for a loop capture and written to end a stream */
+#define RVOC_SESSION_TAG_NONE          0
 
 /* esp_err_t values returned by the firmware start/stop functions */
 #define RVOC_ERR_OK                    0
@@ -200,25 +205,26 @@ struct esp_riscv_trace_snapshot_raw {
 /* Mirror of esp_riscv_trace_ocd_core_t. Firmware writes every field except ack_seq. */
 struct esp_riscv_trace_ocd_core {
 	uint32_t bank_addr[RVOC_BANK_COUNT]; /* Target address of each ping-pong bank */
-	uint32_t bank_size;                  /* Usable bytes per bank */
+	uint32_t bank_size;                  /* Bytes per bank. A full bank has 4 bytes less data */
 	uint32_t bank_len[RVOC_BANK_COUNT];  /* Valid bytes of each bank's last completion */
-	uint32_t bank_seq[RVOC_BANK_COUNT];  /* seq when each bank last completed. 0 = never */
+	uint32_t bank_seq[RVOC_BANK_COUNT];  /* seq of each bank's last completion, 0 at start */
 	uint32_t seq;                        /* Last completed seq */
-	uint32_t ack_seq;                    /* Highest seq consumed by OpenOCD */
+	uint32_t ack_seq;                    /* Last seq read by OpenOCD */
 	uint8_t mode;                        /* NONE / STREAM / LOOP */
-	uint8_t state;                       /* IDLE / STREAMING / LOOPING / STOPPED / OVERRUN / ERROR */
-	uint8_t error;                       /* NONE / OVERRUN / FIFO_OVF / HEAD_INVALID / FIFO_TIMEOUT */
+	uint8_t state;                       /* IDLE / STREAMING / LOOPING / STOPPED / ERROR */
+	uint8_t error;                       /* NONE / FIFO_OVF / HEAD_INVALID / FIFO_TIMEOUT / BANK_LOST */
 	uint8_t active_bank;                 /* Bank the encoder writes now */
 };
 
 /* Mirror of esp_riscv_trace_ocd_hdr_t. abi_version is the layout contract. */
 struct esp_riscv_trace_ocd_hdr {
-	uint32_t magic;      /* RVOC_MAGIC */
-	uint8_t abi_version; /* RVOC_ABI_VERSION */
-	uint8_t core_count;  /* Number of entries in cores[] */
-	uint32_t snapshot;   /* Snapshot root (RVTS) */
-	uint32_t start;      /* Called by OpenOCD on a halted core */
-	uint32_t stop;       /* Called by OpenOCD on a halted core */
+	uint32_t magic;       /* RVOC_MAGIC */
+	uint8_t abi_version;  /* RVOC_ABI_VERSION */
+	uint8_t core_count;   /* Number of entries in cores[] */
+	uint16_t session_tag; /* OpenOCD tag of the capture, 0 ends a stream */
+	uint32_t snapshot;    /* Snapshot root (RVTS) */
+	uint32_t start;       /* Called by OpenOCD on a halted core */
+	uint32_t stop;        /* Called by OpenOCD on a halted core */
 };
 
 /* Mirror of esp_riscv_trace_ocd_t. Root descriptor, registered at ESP_DBG_STUB_ENTRY_RISCV_TRACE. */
@@ -236,9 +242,15 @@ struct esp_riscv_trace_target_state {
 	struct esp_riscv_trace_snapshot_raw raw; /* snap and cores as raw target bytes */
 };
 
-int esp_riscv_trace_read_target_state(struct target *target, struct esp_riscv_trace_target_state *state);
+/* snapshot_busy, when non-NULL, distinguishes an unfinished snapshot update from a read failure. */
+int esp_riscv_trace_read_target_state(struct target *target, struct esp_riscv_trace_target_state *state,
+	bool *snapshot_busy);
 int esp_riscv_trace_read_app_sha256(struct target *target, const struct esp_riscv_trace_snapshot_desc *snap,
 	uint8_t *sha);
+int esp_riscv_trace_read_ocd(struct target *target, uint32_t addr, unsigned int core_count,
+	struct esp_riscv_trace_ocd *ocd);
+int esp_riscv_trace_read_ocd_core(struct target *target, uint32_t addr, unsigned int core_id,
+	struct esp_riscv_trace_ocd_core *core);
 bool esp_riscv_trace_core_is_stopped(const struct esp_riscv_trace_snapshot_core_desc *core);
 
 #endif	/* OPENOCD_TARGET_ESP_RISCV_TRACE_DESC_H */

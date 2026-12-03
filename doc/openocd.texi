@@ -12850,42 +12850,87 @@ Cross-profiling feature is related to GCC, see @url{https://gcc.gnu.org/onlinedo
 @end itemize
 @end deffn
 
+The @command{esp riscv_trace} commands need a chip with a RISC-V trace encoder and an application
+built with @code{CONFIG_ESP_RISCV_TRACE_OPENOCD}. OpenOCD refuses a trace descriptor it does not
+support, such as one from an older ESP-IDF.
+
 @deffn {Command} {esp riscv_trace} (info)
-Shows the RISC-V trace encoder state read from the target: the ABI versions of the OpenOCD
-control descriptor and the trace snapshot, the app ELF SHA-256, and for each traced core its
-buffer, write position, FIFO status and capture state. While an OpenOCD capture runs, it also
-shows the capture file and the elapsed time. The commands below need a chip with a RISC-V trace
-encoder and an application built with @code{CONFIG_ESP_RISCV_TRACE_OPENOCD}.
+Shows the trace state read from the target. This includes the descriptor and snapshot ABI
+versions, the app ELF SHA-256 and, for each traced core, its buffer, write position, FIFO status
+and capture state. During an OpenOCD capture it also shows the file and the elapsed time, and for
+a stream capture the last bank read (@code{last_read_seq}) and acknowledged
+(@code{last_acked_seq}) per core.
 @end deffn
 
 @deffn {Command} {esp riscv_trace} (dump <file>)
-Writes the buffers of the stopped trace cores to an @file{.esptrace} file, together with the
-trace snapshot and the app ELF SHA-256. Use it after the application stopped its capture, after
-@command{esp riscv_trace stop}, or after a panic. It is refused while an OpenOCD capture runs.
+Writes the buffers of the stopped trace cores, the trace snapshot and the app ELF SHA-256 to an
+@file{.esptrace} file. Use it after the application stopped its capture, after
+@command{esp riscv_trace stop}, or after a panic. Refused while an OpenOCD capture runs.
 @end deffn
 
-@deffn {Command} {esp riscv_trace} (start <loop|stream> <file> [<duration_ms> [<core_mask>]])
-Starts a trace capture controlled by OpenOCD. OpenOCD halts the target briefly to run a firmware
-function and then restores its previous state. A capture the application started is stopped and
-its data is discarded.
+@deffn {Command} {esp riscv_trace} (start <loop|stream> <file> [-duration <ms>] [-cores <mask>] [-poll <ms>])
+Starts a capture controlled by OpenOCD. OpenOCD halts the target briefly to run a firmware
+function, then restores its state. Starting or stopping a live capture requires the flash cache
+to be enabled. A capture the application started is stopped and discarded.
+Not available with @code{CONFIG_ESP_RISCV_TRACE_AUTOSTART}. Use @command{esp riscv_trace dump}
+instead.
 @itemize @bullet
-@item @code{loop} - The encoder uses its buffer as a ring and keeps the latest trace. The data is
-read when the capture stops.
-@item @code{stream} - Not supported yet.
-@item @code{file} - The @file{.esptrace} file written when the capture stops.
-@item @code{duration_ms} - Stops the capture after this time. 0 or omitted means until
+@item @code{loop} - The buffer is a ring that keeps the latest trace, read when the capture stops.
+@item @code{stream} - Each core writes into two banks. OpenOCD reads every full bank while the
+target runs and appends it to the file, so the buffer size does not limit the capture. Each bank
+switch leaves a short gap in the trace. Each core needs its trace interrupt and a buffer of at
+least 16 bytes in internal RAM.
+@item @code{file} - The @file{.esptrace} output file. A stream capture ends it with a
+@code{TERMINAL} record that holds the end status. A stream capture creates the file before it
+halts the target, so a path that cannot be written fails without touching the target. A start
+that fails later removes the file.
+@item @code{-duration} - Stops the capture after this many milliseconds. 0 or omitted means until
 @command{esp riscv_trace stop}.
-@item @code{core_mask} - Cores to capture, for example 0x2 for core 1 only. Defaults to every
-traced core.
+@item @code{-cores} - Mask of the cores to capture, for example 0x2 for core 1 only. Defaults to
+every traced core.
+@item @code{-poll} - Stream capture only. Bank poll period in milliseconds. Defaults to 10.
 @end itemize
-Not available when the application starts tracing at boot (@code{CONFIG_ESP_RISCV_TRACE_AUTOSTART}).
-Use @command{esp riscv_trace dump} instead.
+The options follow the file, in any order.
+
+A stream capture ends with one of these statuses.
+@itemize @bullet
+@item @code{STOP} - @command{esp riscv_trace stop}, the @code{-duration} time, or a core that
+stopped streaming without an error.
+@item @code{PANIC} - The application panicked. The target stays halted.
+@item @code{TARGET_ERROR} - The firmware stopped a core with an error, shown by
+@command{esp riscv_trace info}.
+@item @code{RESET} - The target was reset, for example by a GDB attach when the application
+enables memory protection. Banks not read yet are lost, and the last bank read before the reset
+may hold memory written after it.
+@item @code{TAG_MISMATCH} - The descriptor no longer belongs to this capture, usually after a
+reset the target did itself.
+@item @code{PROTOCOL} - The next bank in sequence is missing, its length exceeds the bank size,
+the sequence number of a core went back, or a core left streaming in a state other than stopped
+or error.
+@end itemize
+If writing the file fails, the capture stops without a @code{TERMINAL} record.
+Records written before the failure can still be decoded.
+
+When both banks of a core are full, the core waits for OpenOCD with interrupts masked, so the
+application slows down and timing-dependent code such as Wi-Fi can fail. Over USB-JTAG this starts
+at about 110 KiB/s of trace for all cores together, and sooner with bursts of trace or while
+OpenOCD is busy, for example serving GDB. With a 1 kHz FreeRTOS tick even an idle application
+traces close to that rate, so use 100 Hz. OpenOCD disables the watchdogs at start, and the
+application must not enable them again. Light sleep is not supported. If OpenOCD exits, the
+application stops at the next full bank until the target is reset.
+
+On ESP32-C6, ESP32-H2 and ESP32-H21 the encoder keeps running while a core is halted by a
+breakpoint or by a halt OpenOCD did not start, and fills the buffer with invalid trace. A stream
+capture on these chips also starts with a few dozen unrelated instructions.
 @end deffn
 
 @deffn {Command} {esp riscv_trace} (stop)
-Stops the capture started with @command{esp riscv_trace start} and writes its file. The encoder
-stays stopped afterwards. After a panic the capture is written without running firmware code,
-and the target stays halted. A target reset drops a running capture without writing a file.
+Stops the capture started with @command{esp riscv_trace start} and writes its file, including the
+last banks and the @code{TERMINAL} record of a stream capture. The encoder stays stopped. After a
+panic the file is written without running firmware code and the target stays halted. A target
+reset drops a running loop capture without a file and ends a stream capture with @code{RESET}. If
+the target is halted inside the trace interrupt, the stop fails. Resume the target and run the
+stop again.
 @end deffn
 
 @deffn {Command} {esp32 flashbootstrap} (none|1.8|3.3|high|low)
