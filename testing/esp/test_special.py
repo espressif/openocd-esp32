@@ -705,6 +705,46 @@ class DebuggerSpecialTestsImpl:
             self.add_bp(f)
             self.run_to_bp_and_check_basic(dbg.TARGET_STOP_REASON_BP, f, run_bt=False)
 
+    @only_for_chip(['esp32c6', 'esp32h2'])
+    def test_debugging_works_after_sysbus_access_in_reset(self):
+        """
+            This test checks that debugging works after a system bus access made while the chip is held in reset
+            1) Select appropriate sub-test number on target and resume it.
+            2) In one Tcl command, assert dmcontrol.ndmreset, read a variable, read dmcontrol back,
+               deassert ndmreset and read the variable again.
+            3) Check that the read in reset timed out, that ndmreset was still set after it and that
+               the read right after the release worked.
+            4) Check that all targets are running, and that memory reads work while running and halted.
+        """
+        dmcontrol = 0x10
+        ndmreset = 0x2
+        self.select_sub_test('blink')
+        self.resume_exec()
+        time.sleep(1.0)
+        addr = int(self.gdb.data_eval_expr('&s_count1').split()[0], 16)
+        read_cmd = f'read_memory 0x{addr:x} 32 1'
+        # dmcontrol is read back first, so the hart selection OpenOCD keeps for the debug module stays valid.
+        # The readback is caught, so ndmreset is always deasserted.
+        out = self.oocd.cmd_exec(
+            f'set dmc [riscv dmi_read {dmcontrol:#x}]; '
+            f'riscv dmi_write {dmcontrol:#x} [expr {{$dmc | {ndmreset:#x}}}]; '
+            f'catch {{{read_cmd}}}; '
+            'set held -1; '
+            f'catch {{set held [expr {{([riscv dmi_read {dmcontrol:#x}] & {ndmreset:#x}) != 0}}]}}; '
+            f'riscv dmi_write {dmcontrol:#x} [expr {{$dmc & ~{ndmreset:#x}}}]; '
+            f'set rc [catch {{{read_cmd}}}]; '
+            'echo "reset_held=$held post_read_rc=$rc"')
+        self.assertIn('waiting for sbbusy to go low', out)
+        # Recovering the system bus must not release the reset
+        self.assertIn('reset_held=1 post_read_rc=0', out)
+        # The target polls see the reset
+        time.sleep(1.0)
+        self._check_target_running()
+        self.assertEqual(self.oocd.tcl_cmd_exec(f'catch {{{read_cmd}}}'), '0')
+        self.stop_exec()
+        self.assertEqual(self.oocd.tcl_cmd_exec(f'catch {{{read_cmd}}}'), '0')
+        self.resume_exec()
+
 @only_for_chip(["esp32", "esp32s2", "esp32s3", "esp32c5", "esp32c61", "esp32p4", "esp32h4", "esp32s31"])
 class PsramTestsImpl:
     """ PSRAM specific test cases generic for dual and single core modes
