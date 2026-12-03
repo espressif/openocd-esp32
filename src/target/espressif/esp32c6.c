@@ -257,6 +257,7 @@ static int esp32c6_init_target(struct command_context *cmd_ctx,
 		return ret;
 
 	esp_riscv->riscv.trigger_match_result_fixup = esp32c6_trigger_match_result_fixup;
+	esp_riscv->riscv.reset_dm_on_stuck_sbbusy = true;
 
 	return ERROR_OK;
 }

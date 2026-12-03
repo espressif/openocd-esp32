@@ -137,6 +137,9 @@ typedef struct {
 	 * abstractcs.busy may have remained set. In that case we may need to
 	 * re-check the busy state before executing these operations. */
 	bool abstract_cmd_maybe_busy;
+
+	/* ESPRESSIF - an sbbusy timeout left the system bus to recover before its next access */
+	bool sb_recovery_pending;
 } dm013_info_t;
 
 struct ac_cache {
@@ -1904,7 +1907,9 @@ static int wait_for_idle_if_needed(struct target *target)
 	return ERROR_OK;
 }
 
-static int reset_dm(struct target *target)
+/* Clears dmcontrol.dmactive, which puts the DM into its reset state, and waits until the DM acknowledges it.
+ * The ESP32-C5 LP core path does not wait. The logical counterpart of activate_dm(). */
+static int deactivate_dm(struct target *target)
 {
 	/* TODO: This function returns an error when a DMI operation fails.
 	 * However, [3.14.2. Debug Module Control] states:
@@ -1913,51 +1918,59 @@ static int reset_dm(struct target *target)
 	 * Ignoring failures may introduce incompatibility with 0.13.
 	 * See https://github.com/riscv/riscv-debug-spec/issues/1021
 	 */
-	dm013_info_t *dm = get_dm(target);
-	assert(dm && "DM is expected to be already allocated.");
-	assert(!dm->was_reset && "Attempt to reset an already-reset debug module.");
+	if (!strcmp(target->cmd_name, "esp32c5.lp.cpu")) {
+		/* Espressif - for esp32c5-lpcore we need to reset first, before we attempt to read */
+		dm_write(target, DM_DMCONTROL, 0);
+		return ERROR_OK;
+	}
+
 	/* `dmcontrol.hartsel` should be read first, in order not to
 	 * change it when requesting the reset, since changing it
 	 * without checking that `abstractcs.busy` is low is
 	 * prohibited.
 	 */
-	int result;
 	uint32_t dmcontrol;
-	if (!strcmp(target->cmd_name, "esp32c5.lp.cpu")) {
-		/* Espressif - for esp32c5-lpcore we need to reset first, before we attempt to read */
-		dm_write(target, DM_DMCONTROL, 0);
-	} else {
+	int result = dm_read(target, &dmcontrol, DM_DMCONTROL);
+	if (result != ERROR_OK)
+		return result;
+	if (!get_field32(dmcontrol, DM_DMCONTROL_DMACTIVE))
+		return ERROR_OK;
+
+	/* `dmcontrol.hartsel` is not changed. */
+	dmcontrol = (dmcontrol & DM_DMCONTROL_HARTSELLO) |
+		(dmcontrol & DM_DMCONTROL_HARTSELHI);
+	LOG_TARGET_DEBUG(target, "Initiating DM reset.");
+	result = dm_write(target, DM_DMCONTROL, dmcontrol);
+	if (result != ERROR_OK)
+		return result;
+
+	int64_t then = timeval_ms() + 1000 * riscv_get_command_timeout_sec();
+	LOG_TARGET_DEBUG(target, "Waiting for the DM to acknowledge reset.");
+	do {
 		result = dm_read(target, &dmcontrol, DM_DMCONTROL);
 		if (result != ERROR_OK)
 			return result;
-		if (get_field32(dmcontrol, DM_DMCONTROL_DMACTIVE)) {
-			/* `dmcontrol.hartsel` is not changed. */
-			dmcontrol = (dmcontrol & DM_DMCONTROL_HARTSELLO) |
-				(dmcontrol & DM_DMCONTROL_HARTSELHI);
-			LOG_TARGET_DEBUG(target, "Initiating DM reset.");
-			result = dm_write(target, DM_DMCONTROL, dmcontrol);
-			if (result != ERROR_OK)
-				return result;
 
-			int64_t then = timeval_ms() + 1000 * riscv_get_command_timeout_sec();
-			LOG_TARGET_DEBUG(target, "Waiting for the DM to acknowledge reset.");
-			do {
-				result = dm_read(target, &dmcontrol, DM_DMCONTROL);
-				if (result != ERROR_OK)
-					return result;
-
-				if (timeval_ms() > then) {
-					LOG_TARGET_ERROR(target, "DM didn't acknowledge reset in %d s. "
-							"Increase the timeout with 'riscv set_command_timeout_sec'.",
-							riscv_get_command_timeout_sec());
-					return ERROR_TIMEOUT_REACHED;
-				}
-			} while (get_field32(dmcontrol, DM_DMCONTROL_DMACTIVE));
-			LOG_TARGET_DEBUG(target, "DM reset initiated.");
+		if (timeval_ms() > then) {
+			LOG_TARGET_ERROR(target, "DM didn't acknowledge reset in %d s. "
+					"Increase the timeout with 'riscv set_command_timeout_sec'.",
+					riscv_get_command_timeout_sec());
+			return ERROR_TIMEOUT_REACHED;
 		}
-	}
-	/* TODO: Move the code above into `deactivate_dm()` function
-	 * (a logical counterpart to activate_dm()). */
+	} while (get_field32(dmcontrol, DM_DMCONTROL_DMACTIVE));
+	LOG_TARGET_DEBUG(target, "DM reset initiated.");
+	return ERROR_OK;
+}
+
+static int reset_dm(struct target *target)
+{
+	dm013_info_t *dm = get_dm(target);
+	assert(dm && "DM is expected to be already allocated.");
+	assert(!dm->was_reset && "Attempt to reset an already-reset debug module.");
+
+	int result = deactivate_dm(target);
+	if (result != ERROR_OK)
+		return result;
 
 	result = activate_dm(target, dm->base);
 	if (result != ERROR_OK)
@@ -2599,6 +2612,64 @@ static void batch_fill_sb_write_address(const struct target *target,
 			sbaddr0_delay);
 }
 
+/* ESPRESSIF
+ * On ESP32-C6 and ESP32-H2 a system bus access made while the hart is held in reset never completes, and only a
+ * DM reset clears sbbusy. Writing sbcs while sbbusy is set is undefined, so this runs before a system bus access
+ * after an sbbusy timeout. */
+static int sb_recover_if_pending(struct target *target)
+{
+	dm013_info_t *dm = get_dm(target);
+	if (!dm)
+		return ERROR_FAIL;
+	if (!dm->sb_recovery_pending)
+		return ERROR_OK;
+
+	uint32_t dmcontrol;
+	int result = dm_read(target, &dmcontrol, DM_DMCONTROL);
+	if (result != ERROR_OK)
+		return result;
+	/* The DM reset clears ndmreset, so it would release a reset the caller still holds. */
+	if (get_field32(dmcontrol, DM_DMCONTROL_NDMRESET)) {
+		LOG_TARGET_DEBUG(target, "ndmreset is set, so the system bus is not recovered yet.");
+		return ERROR_FAIL;
+	}
+
+	/* An earlier recovery may have left the DM inactive, and an inactive DM may read sbcs as 0. */
+	const bool active = get_field32(dmcontrol, DM_DMCONTROL_DMACTIVE);
+	uint32_t sbcs = 0;
+	if (active) {
+		result = dm_read(target, &sbcs, DM_SBCS);
+		if (result != ERROR_OK)
+			return result;
+	}
+	if (!active || get_field(sbcs, DM_SBCS_SBBUSY)) {
+		if (active)
+			LOG_TARGET_WARNING(target, "System bus access is still busy after an earlier timeout. "
+					"Resetting the debug module, not the hart.");
+		else
+			LOG_TARGET_WARNING(target, "Reactivating the debug module to recover system bus access.");
+		result = deactivate_dm(target);
+		if (result == ERROR_OK)
+			result = activate_dm(target, dm->base);
+		/* The DM reset clears hartsel and the program buffer. */
+		dm->current_hartid = HART_INDEX_UNKNOWN;
+		riscv013_invalidate_cached_progbuf(target);
+		if (result != ERROR_OK)
+			return result;
+
+		result = dm_read(target, &sbcs, DM_SBCS);
+		if (result != ERROR_OK)
+			return result;
+		if (get_field(sbcs, DM_SBCS_SBBUSY)) {
+			LOG_TARGET_ERROR(target, "sbbusy is still set after the debug module reset (sbcs=0x%" PRIx32 ").",
+					sbcs);
+			return ERROR_FAIL;
+		}
+	}
+	dm->sb_recovery_pending = false;
+	return ERROR_OK;
+}
+
 static int sb_write_address(struct target *target, target_addr_t address,
 		enum riscv_scan_delay_class sbaddr0_delay)
 {
@@ -2870,6 +2941,10 @@ static int sample_memory(struct target *target,
 {
 	if (!config->enabled)
 		return ERROR_OK;
+
+	/* ESPRESSIF */
+	if (sb_recover_if_pending(target) != ERROR_OK)
+		return ERROR_FAIL;
 
 	return sample_memory_bus_v1(target, buf, config, until_ms);
 }
@@ -3311,6 +3386,11 @@ static int read_sbcs_nonbusy(struct target *target, uint32_t *sbcs)
 			LOG_TARGET_ERROR(target, "Timed out after %ds waiting for sbbusy to go low (sbcs=0x%x). "
 					"Increase the timeout with riscv set_command_timeout_sec.",
 					riscv_get_command_timeout_sec(), *sbcs);
+			/* ESPRESSIF - the access that timed out is lost, and the next one recovers the system bus first */
+			RISCV_INFO(r);
+			dm013_info_t *dm = get_dm(target);
+			if (r->reset_dm_on_stuck_sbbusy && dm)
+				dm->sb_recovery_pending = true;
 			return ERROR_FAIL;
 		}
 	}
@@ -4709,6 +4789,10 @@ access_memory_sysbus(struct target *target, const struct riscv_mem_access_args a
 	struct mem_access_result skip_reason = mem_should_skip_sysbus(target, args);
 	if (!is_mem_access_ok(skip_reason))
 		return skip_reason;
+
+	/* ESPRESSIF */
+	if (sb_recover_if_pending(target) != ERROR_OK)
+		return mem_access_result(MEM_ACCESS_SKIPPED_SYSBUS_ACCESS_FAILED);
 
 	RISCV013_INFO(info);
 	RISCV_INFO(r);

@@ -248,6 +248,8 @@ static int esp32h2_init_target(struct command_context *cmd_ctx,
 	if (ret != ERROR_OK)
 		return ret;
 
+	esp_riscv->riscv.reset_dm_on_stuck_sbbusy = true;
+
 	return ERROR_OK;
 }
 

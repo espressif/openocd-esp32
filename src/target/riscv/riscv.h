@@ -391,6 +391,9 @@ struct riscv_info {
 	 * (e.g. while the chip is in download boot mode). dcsr is then set on the
 	 * next resume. */
 	bool (*skip_halt_set_dcsr_config)(struct target *target);
+	/* After an sbbusy timeout, reset the DM before the next system bus access. On C6 and H2 only a DM reset
+	 * frees a stuck system bus access. */
+	bool reset_dm_on_stuck_sbbusy;
 };
 
 static inline riscv_reg_t riscv_priv_mode_to_prv(enum riscv_priv_mode mode)
