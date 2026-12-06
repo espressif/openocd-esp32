@@ -1012,7 +1012,7 @@ class PsramTestsDual32MB(PsramTestAppTestsDual32MB, PsramTestsImpl):
         PsramTestAppTestsDual32MB.tearDown(self)
         PsramTestsImpl.tearDown(self)
 
-@only_for_chip(["esp32s3", "esp32p4", "esp32s31", "esp32c61"])
+@only_for_chip(["esp32s3", "esp32p4", 'esp32s31', "esp32c5", "esp32c61"])
 class PsramTestsSingle32MB(PsramTestAppTestsSingle32MB, PsramTestsImpl):
     """ Test cases via GDB in single core mode
     """
