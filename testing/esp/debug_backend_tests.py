@@ -18,6 +18,9 @@ ESP32_PT_FLASH_OFF = 0x8000
 # TODO: get from partition table
 ESP32_APP_FLASH_OFF = 0x10000
 ESP_XTENSA_HW_BP_CNT = 2
+# RISC-V debug module dmcontrol register and its ndmreset bit
+RISCV_DM_DMCONTROL = 0x10
+RISCV_DM_DMCONTROL_NDMRESET = 0x2
 
 test_apps_dir = ''
 
@@ -44,6 +47,20 @@ def run_esptool(port, *args, cwd=None, capture_output=False):
         get_logger().error('port %s not responsive after esptool call, aborting remaining tests', port)
         os._exit(os.EX_TEMPFAIL)
     return proc
+
+
+def riscv_ndmreset_tcl(while_held=''):
+    """ Returns Tcl that asserts the RISC-V debug module's ndmreset, runs while_held and deasserts ndmreset.
+
+        dmcontrol is read back first, so the hart selection OpenOCD keeps for the debug module stays valid.
+        A Tcl error in while_held leaves ndmreset asserted, so catch the commands that can fail.
+    """
+    cmds = [f'set dmc [riscv dmi_read {RISCV_DM_DMCONTROL:#x}]',
+            f'riscv dmi_write {RISCV_DM_DMCONTROL:#x} [expr {{$dmc | {RISCV_DM_DMCONTROL_NDMRESET:#x}}}]']
+    if while_held:
+        cmds.append(while_held)
+    cmds.append(f'riscv dmi_write {RISCV_DM_DMCONTROL:#x} [expr {{$dmc & ~{RISCV_DM_DMCONTROL_NDMRESET:#x}}}]')
+    return '; '.join(cmds)
 
 
 class IdfVersion:
