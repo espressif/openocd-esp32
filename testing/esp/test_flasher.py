@@ -343,6 +343,31 @@ class FlasherTestsSingle(DebuggerGenericTestAppTestsSingle, FlasherTestsImpl):
     def test_big_binary(self):
         super(DebuggerGenericTestAppTestsSingle, self).test_big_binary()
 
+    @only_for_chip(['esp32c5'], "download boot is implemented only for esp32c5")
+    def test_program_esp_download_boot(self):
+        """
+            This test checks that the download_boot option makes the program_esp reset boot in download mode.
+            1) Save GPIO_STRAP_REG in the reset-init event, while program_esp still requests download boot.
+            2) Write a dummy binary with program_esp and the download_boot option.
+            3) Check that the forced download boot request is cleared after program_esp.
+            4) Restore the previous reset-init handler.
+            5) Check that the saved strap value selects download mode.
+        """
+        fhnd, fname = tempfile.mkstemp()
+        with os.fdopen(fhnd, 'wb') as fbin:
+            fbin.write(self._get_image_header(DUMMY_BIN_SIZE))
+
+        self.oocd.tcl_cmd_exec('set ::test_prev_reset_init [[target current] cget -event reset-init]')
+        self.oocd.tcl_cmd_exec('[target current] configure -event reset-init {set ::test_strap [mrw 0x60091000]}')
+        try:
+            self.gdb.target_program(fname, self.flash_sz - 0x1000, actions='download_boot')
+            # LP_AON_SYS_CFG_REG: FORCE_DOWNLOAD_BOOT is bits 30:29, its status is bits 28:27
+            self.assertEqual(int(self.oocd.tcl_cmd_exec('mrw 0x600b1034'), 0) & 0x78000000, 0)
+        finally:
+            self.oocd.tcl_cmd_exec('[target current] configure -event reset-init $::test_prev_reset_init')
+        # The ROM boots in download mode when strap bits 4:3 are 01
+        self.assertEqual(int(self.oocd.tcl_cmd_exec('set ::test_strap'), 0) & 0x18, 0x08)
+
 class FlasherTestsSingleEncrypted(DebuggerGenericTestAppTestsSingleEncrypted, FlasherTestsImpl):
     """ Encrypted flash test cases in single core mode
     """
