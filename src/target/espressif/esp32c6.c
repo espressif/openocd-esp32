@@ -11,6 +11,7 @@
 
 #include <helper/command.h>
 #include <helper/bits.h>
+#include <rtt/rtt.h>
 #include <target/target.h>
 #include <target/smp.h>
 #include <target/target_type.h>
@@ -300,6 +301,10 @@ static const struct command_registration esp32c6_command_handlers[] = {
 	{
 		.usage = "",
 		.chain = riscv_command_handlers,
+	},
+	{
+		.usage = "",
+		.chain = rtt_target_command_handlers,
 	},
 	{
 		.name = "esp",

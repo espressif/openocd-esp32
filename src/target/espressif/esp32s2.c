@@ -11,6 +11,7 @@
 
 #include <helper/time_support.h>
 #include "assert.h"
+#include <rtt/rtt.h>
 #include <target/target.h>
 #include <target/target_type.h>
 #include <target/semihosting_common.h>
@@ -649,6 +650,10 @@ static const struct command_registration esp_any_command_handlers[] = {
 static const struct command_registration esp32s2_command_handlers[] = {
 	{
 		.chain = xtensa_command_handlers,
+	},
+	{
+		.usage = "",
+		.chain = rtt_target_command_handlers,
 	},
 	{
 		.name = "esp",

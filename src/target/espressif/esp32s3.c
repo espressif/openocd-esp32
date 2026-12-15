@@ -11,6 +11,7 @@
 
 #include <helper/time_support.h>
 #include <target/register.h>
+#include <rtt/rtt.h>
 #include <target/target.h>
 #include <target/target_type.h>
 #include <target/smp.h>
@@ -671,6 +672,10 @@ static const struct command_registration esp32s3_command_handlers[] = {
 	{
 		.usage = "",
 		.chain = esp_xtensa_smp_command_handlers,
+	},
+	{
+		.usage = "",
+		.chain = rtt_target_command_handlers,
 	},
 	{
 		.name = "esp",
