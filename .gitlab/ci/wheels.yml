@@ -33,6 +33,8 @@ build_wheels:
       artifacts: true
     - job: build_windows_win64
       artifacts: true
+    - job: build_windows_arm64
+      artifacts: true
     - job: macos_codesign
       artifacts: true
 

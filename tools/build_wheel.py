@@ -29,6 +29,7 @@ PLATFORM_MAP = {
     "macos-arm64": "macosx_11_0_arm64",
     "win32": "win32",
     "win64": "win_amd64",
+    "win-arm64": "win_arm64",
 }
 
 
