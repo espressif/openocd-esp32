@@ -26,3 +26,12 @@ The following configuration variables are common for ESP32 family chips:
   bootstrapping. These lines basically set the idle value of the TDI line to a
   specified value, therefore reducing the chance of a bad bootup due to a bad flash
   voltage greatly. Default is 3.3.
+
+### FreeRTOS thread awareness
+
+OpenOCD's FreeRTOS thread awareness requires FreeRTOS kernel symbols in the firmware.
+If GDB reports `No symbols for FreeRTOS`, check that ESP-IDF's
+`CONFIG_FREERTOS_TASK_FUNCTION_WRAPPER` is enabled in the generated `sdkconfig`.
+ESP-IDF only exposes this option when `CONFIG_COMPILER_OPTIMIZATION_DEFAULT` is enabled.
+Set the required options in `sdkconfig.defaults`, reconfigure the project, and verify
+the resulting `sdkconfig`; direct edits to the generated file can be overwritten.
