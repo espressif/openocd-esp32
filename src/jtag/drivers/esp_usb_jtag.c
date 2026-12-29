@@ -371,15 +371,17 @@ static int esp_usb_jtag_recv_buf(void)
 
 	priv->in_buf_size_bits[priv->cur_in_buf_wr] = 0;
 	while (recvd < ct) {
+		uint8_t *buf = priv->in_buf[priv->cur_in_buf_wr] + recvd;
+		unsigned int remaining = ct - recvd;
 		unsigned int tr;
 		int ret = jtag_libusb_bulk_read(priv->usb_device,
 			priv->read_ep,
-			(char *)priv->in_buf[priv->cur_in_buf_wr] + recvd,
-			ct,
+			(char *)buf,
+			remaining,
 			LIBUSB_TIMEOUT_MS,	/*ms*/
 			(int *)&tr);
 		if (priv->logfile)
-			log_resp(priv->in_buf[priv->cur_in_buf_wr], ct, tr);
+			log_resp(buf, remaining, tr);
 		if (ret != ERROR_OK) {
 			int reset_ret = esp_usb_jtag_revive_device(priv->usb_device);
 			if (reset_ret != ERROR_OK)
@@ -391,9 +393,9 @@ static int esp_usb_jtag_recv_buf(void)
 			return ERROR_FAIL;
 		}
 
-		if (tr != ct) {
+		if (tr != remaining) {
 			/* Huh, short read? */
-			LOG_DEBUG("esp_usb_jtag: usb received only %d out of %d bytes.", tr, ct);
+			LOG_DEBUG("esp_usb_jtag: usb received only %u out of %u bytes.", tr, remaining);
 		}
 		/* Adjust the amount of bits we still expect to read from the USB device after this. */
 		unsigned int bits_in_buf = priv->pending_in_bits;	/* initially assume we read
