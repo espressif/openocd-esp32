@@ -316,6 +316,17 @@ int riscv013_reg_examine_all(struct target *target)
 	if (res != ERROR_OK)
 		return res;
 
+	/* Some debug modules, e.g. the one of ESP32-C6, keep their own address in
+	 * "a0" while an abstract command accesses a CSR. If the CSR does not exist,
+	 * the exception leaves that address in "a0". The registers below may not
+	 * exist, so save "a0" to have it restored before the hart resumes. */
+	res = init_cache_entry(target, GDB_REGNO_A0);
+	if (res != ERROR_OK)
+		return res;
+	res = riscv013_reg_save(target, GDB_REGNO_A0);
+	if (res != ERROR_OK)
+		return res;
+
 	res = examine_misa(target);
 	if (res != ERROR_OK)
 		return res;
